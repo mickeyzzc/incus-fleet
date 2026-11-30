@@ -1,5 +1,13 @@
 # Incus Fleet
 
+[![CI](https://github.com/mickeyzzc/incus-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/mickeyzzc/incus-fleet/actions/workflows/ci.yml)
+[![Release](https://github.com/mickeyzzc/incus-fleet/actions/workflows/release.yml/badge.svg)](https://github.com/mickeyzzc/incus-fleet/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/mickeyzzc/incus-fleet)](https://github.com/mickeyzzc/incus-fleet/releases)
+[![Go Reference](https://pkg.go.dev/badge/github.com/mickeyzzc/incus-fleet.svg)](https://pkg.go.dev/github.com/mickeyzzc/incus-fleet)
+[![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go)](https://go.dev/)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](../../LICENSE)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.zh-CN.md)
+
 [English](../../README.md) | **简体中文**
 
 自托管的控制平面：用一个 UI 和一套 API 管理多个相互独立的
@@ -109,6 +117,7 @@ HTTP API 见 [docs/zh/api.md](api.md)，日常操作见
 | --- | --- | --- |
 | 用户手册 | [docs/en/user-guide.md](../en/user-guide.md) | [docs/zh/user-guide.md](user-guide.md) |
 | Debian 测试机部署实战 | [docs/en/debian-vm-oldpc.md](../en/debian-vm-oldpc.md) | [docs/zh/debian-vm-oldpc.md](debian-vm-oldpc.md) |
+| 插件系统 | [docs/en/plugins.md](../en/plugins.md) | [docs/zh/plugins.md](plugins.md) |
 | 插件一键接入与默认模板 | [docs/en/plugins-one-click.md](../en/plugins-one-click.md) | [docs/zh/plugins-one-click.md](plugins-one-click.md) |
 | 服务插件规范与打包 | [docs/en/plugin-spec.md](../en/plugin-spec.md) | [docs/zh/plugin-spec.md](plugin-spec.md) |
 | 架构 | [docs/en/architecture.md](../en/architecture.md) | [docs/zh/architecture.md](architecture.md) |
@@ -116,6 +125,7 @@ HTTP API 见 [docs/zh/api.md](api.md)，日常操作见
 | HTTP API | [docs/en/api.md](../en/api.md) | [docs/zh/api.md](api.md) |
 | 路线图 | [docs/en/roadmap.md](../en/roadmap.md) | [docs/zh/roadmap.md](roadmap.md) |
 | 工程规范 | [docs/en/standards.md](../en/standards.md) | [docs/zh/standards.md](standards.md) |
+| 机密信息处置 | [docs/en/security.md](../en/security.md) | [docs/zh/security.md](security.md) |
 | 贡献指南 | [CONTRIBUTING.md](../../CONTRIBUTING.md) | [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md) |
 | 安全策略 | [SECURITY.md](../../SECURITY.md) | [SECURITY.zh-CN.md](SECURITY.zh-CN.md) |
 | 行为准则 | [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md) | [CODE_OF_CONDUCT.zh-CN.md](CODE_OF_CONDUCT.zh-CN.md) |
@@ -144,17 +154,22 @@ cd web && bun run dev
 ## 仓库结构
 
 ```
-cmd/incus-fleet        进程入口
+cmd/incus-fleet        中心服务进程入口
+cmd/incus-fleet-helper 短生命周期特权主机 helper
+api/                   protobuf 定义（主机 agent、Prometheus remote write）
 internal/app           服务装配与 HTTP 生命周期
 internal/assets        共享公钥/脚本库与批量操作
-internal/auth          管理员 token 与内存会话
+internal/auth          管理员 token、bcrypt 用户、API token 与会话
 internal/clusters      Incus 连接管理与集群摘要
 internal/config        YAML 配置加载与校验
 internal/httpapi       REST API 与内嵌 SPA 处理
 internal/instances     实例清单、运维、镜像、ISO、SPICE
 internal/migrations    迁移编排与回滚
-internal/store         SQLite/PostgreSQL 持久化
+internal/store         SQLite/rqlite/PostgreSQL 持久化
 internal/testutil      Incus API 测试替身
+agent/                 可选 Rust 主机 agent 与 eBPF 探针
+plugins/               示例插件清单与安装钩子
+scripts/               客户端证书生成、打包与私密信息扫描
 deploy/                systemd、Caddy 与示例配置
 docs/
   en/                  英文文档 + images/（权威版本）
