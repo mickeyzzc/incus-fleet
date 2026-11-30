@@ -1,5 +1,13 @@
 # Incus Fleet
 
+[![CI](https://github.com/mickeyzzc/incus-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/mickeyzzc/incus-fleet/actions/workflows/ci.yml)
+[![Release](https://github.com/mickeyzzc/incus-fleet/actions/workflows/release.yml/badge.svg)](https://github.com/mickeyzzc/incus-fleet/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/mickeyzzc/incus-fleet)](https://github.com/mickeyzzc/incus-fleet/releases)
+[![Go Reference](https://pkg.go.dev/badge/github.com/mickeyzzc/incus-fleet.svg)](https://pkg.go.dev/github.com/mickeyzzc/incus-fleet)
+[![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go)](https://go.dev/)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
 **English** | [简体中文](docs/zh/README.zh-CN.md)
 
 Self-hosted control plane for managing multiple independent [Incus](https://linuxcontainers.org/incus/)
@@ -8,7 +16,7 @@ including live migration for stateful virtual machines.
 
 ![Incus Fleet dashboard with two clusters and host resource utilization](docs/en/images/05-dashboard-resources.png)
 
-*Dashboard in the Simplified Chinese UI; the interface is bilingual and English is available
+*Dashboard in the English UI; the interface is bilingual and Simplified Chinese is available
 from the language switcher.*
 
 ## Features
@@ -116,11 +124,16 @@ The instance drawer monitors CPU, memory, disk, and network every 3 seconds:
 | Document | English | 简体中文 |
 | --- | --- | --- |
 | User guide | [docs/en/user-guide.md](docs/en/user-guide.md) | [docs/zh/user-guide.md](docs/zh/user-guide.md) |
+| Debian test VM walkthrough | [docs/en/debian-vm-oldpc.md](docs/en/debian-vm-oldpc.md) | [docs/zh/debian-vm-oldpc.md](docs/zh/debian-vm-oldpc.md) |
+| Plugin system | [docs/en/plugins.md](docs/en/plugins.md) | [docs/zh/plugins.md](docs/zh/plugins.md) |
+| One-click plugin install | [docs/en/plugins-one-click.md](docs/en/plugins-one-click.md) | [docs/zh/plugins-one-click.md](docs/zh/plugins-one-click.md) |
+| Plugin specification | [docs/en/plugin-spec.md](docs/en/plugin-spec.md) | [docs/zh/plugin-spec.md](docs/zh/plugin-spec.md) |
 | Architecture | [docs/en/architecture.md](docs/en/architecture.md) | [docs/zh/architecture.md](docs/zh/architecture.md) |
 | Deployment | [docs/en/deployment.md](docs/en/deployment.md) | [docs/zh/deployment.md](docs/zh/deployment.md) |
 | HTTP API | [docs/en/api.md](docs/en/api.md) | [docs/zh/api.md](docs/zh/api.md) |
 | Roadmap | [docs/en/roadmap.md](docs/en/roadmap.md) | [docs/zh/roadmap.md](docs/zh/roadmap.md) |
 | Engineering standards | [docs/en/standards.md](docs/en/standards.md) | [docs/zh/standards.md](docs/zh/standards.md) |
+| Secret handling | [docs/en/security.md](docs/en/security.md) | [docs/zh/security.md](docs/zh/security.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) | [docs/zh/CONTRIBUTING.zh-CN.md](docs/zh/CONTRIBUTING.zh-CN.md) |
 | Security policy | [SECURITY.md](SECURITY.md) | [docs/zh/SECURITY.zh-CN.md](docs/zh/SECURITY.zh-CN.md) |
 | Code of conduct | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | [docs/zh/CODE_OF_CONDUCT.zh-CN.md](docs/zh/CODE_OF_CONDUCT.zh-CN.md) |
@@ -149,23 +162,28 @@ Coding conventions and the TDD contract are in [docs/en/standards.md](docs/en/st
 ## Repository layout
 
 ```
-cmd/incus-fleet        process entry point
-internal/app           service wiring and HTTP lifecycle
-internal/assets        shared SSH key/script library and batch operations
-internal/auth          admin token and in-memory sessions
-internal/clusters      Incus connection manager and summaries
-internal/config        YAML config loading and validation
-internal/httpapi       REST API and embedded SPA handler
-internal/instances     instance inventory, operations, images, ISO, SPICE
-internal/migrations    migration orchestration and rollback
-internal/store         SQLite/PostgreSQL persistence
-internal/testutil      test doubles for the Incus API
-deploy/                systemd, Caddy, and example configs
+cmd/incus-fleet         center process entry point
+cmd/incus-fleet-helper  short-lived privileged host helper
+api/                    protobuf definitions (host agent, Prometheus remote write)
+internal/app            service wiring and HTTP lifecycle
+internal/assets         shared SSH key/script library and batch operations
+internal/auth           admin token, bcrypt users, API tokens, and sessions
+internal/clusters       Incus connection manager and summaries
+internal/config         YAML config loading and validation
+internal/httpapi        REST API and embedded SPA handler
+internal/instances      instance inventory, operations, images, ISO, SPICE
+internal/migrations     migration orchestration and rollback
+internal/store          SQLite/rqlite/PostgreSQL persistence
+internal/testutil       test doubles for the Incus API
+agent/                  optional Rust host agent and eBPF probes
+plugins/                example plugin manifests and install hooks
+scripts/                client-cert generation, packaging, and secret scanning
+deploy/                 systemd, Caddy, and example configs
 docs/
-  en/                  English docs + images/ (canonical)
-  zh/                  Simplified Chinese docs + images/ + zh-CN mirrors
-  local/               local-only, gitignored (real IPs, credentials, notes)
-web/                   Vue 3 + TypeScript + Vite + Element Plus UI
+  en/                   English docs + images/ (canonical)
+  zh/                   Simplified Chinese docs + images/ + zh-CN mirrors
+  local/                local-only, gitignored (real IPs, credentials, notes)
+web/                    Vue 3 + TypeScript + Vite + Element Plus UI
 ```
 
 ## Security
