@@ -167,6 +167,23 @@ func (a *Authenticator) LoginWithToken(ctx context.Context, token string) (Sessi
 // bootstrapUserID marks sessions created with the shared token.
 const bootstrapUserID = "bootstrap"
 
+// BootstrapUserID is the exported id of the bootstrap principal. Installs and
+// automations that run without an interactive session (API-driven plugin
+// installs, schedulers) fall back to it so issued tokens bind to a principal.
+const BootstrapUserID = bootstrapUserID
+
+// GetUserByUsername resolves one local account by username.
+func (a *Authenticator) GetUserByUsername(ctx context.Context, username string) (User, error) {
+	if a.users == nil {
+		return User{}, ErrUserNotFound
+	}
+	u, err := a.users.GetUserByUsername(ctx, strings.TrimSpace(username))
+	if err != nil {
+		return User{}, err
+	}
+	return *u, nil
+}
+
 // Login validates a username and password and creates a session.
 func (a *Authenticator) Login(ctx context.Context, username, password string) (Session, error) {
 	if a.users == nil {

@@ -108,16 +108,16 @@ func TestRunStepMissingDependencies(t *testing.T) {
 	cp := checkpoint{}
 	ctx := context.Background()
 	i := New(Config{Store: mustStore(t)})
-	if err := i.runStep(ctx, &req, &cp, 1); err == nil {
+	if err := i.runStep(ctx, &req, &cp, 1, "admin"); err == nil {
 		t.Fatal("expected placement error without clusters")
 	}
-	if err := i.runStep(ctx, &req, &cp, 2); err == nil {
+	if err := i.runStep(ctx, &req, &cp, 2, "admin"); err == nil {
 		t.Fatal("expected image resolver error")
 	}
-	if err := i.runStep(ctx, &req, &cp, 5); err == nil {
+	if err := i.runStep(ctx, &req, &cp, 5, "admin"); err == nil {
 		t.Fatal("expected instance service error")
 	}
-	if err := i.runStep(ctx, &req, &cp, 8); err == nil {
+	if err := i.runStep(ctx, &req, &cp, 8, "admin"); err == nil {
 		t.Fatal("expected registry error")
 	}
 }
@@ -133,7 +133,7 @@ func TestRunStepUsesManifestDataDiskDefaults(t *testing.T) {
 	req.Manifest.Install.DataDisk.Filesystem = plugin.FSXFS
 	cp := checkpoint{Cluster: "c1", Image: "fp-vm"}
 	ctx := context.Background()
-	if err := i.runStep(ctx, &req, &cp, 3); err != nil {
+	if err := i.runStep(ctx, &req, &cp, 3, "admin"); err != nil {
 		t.Fatalf("data disk step error = %v", err)
 	}
 	if cp.Volume == "" || cp.StoragePool != "default" || req.Filesystem != plugin.FSXFS {
@@ -170,7 +170,7 @@ func TestRunStepAdditionalBranches(t *testing.T) {
 	req.Cluster = ""
 	req.Member = ""
 	i := New(Config{Store: mustStore(t), Clusters: fakeClusters{}})
-	if err := i.runStep(ctx, &req, &cp, 1); err != nil {
+	if err := i.runStep(ctx, &req, &cp, 1, "admin"); err != nil {
 		t.Fatalf("placement error = %v", err)
 	}
 	if cp.Cluster != "c1" || cp.Member != "node-a" {
@@ -181,7 +181,7 @@ func TestRunStepAdditionalBranches(t *testing.T) {
 	ops := &fakeInstances{volumeErr: errors.New("example volume failure")}
 	i = New(Config{Store: mustStore(t), Instances: ops})
 	req = testRequest(t)
-	if err := i.runStep(ctx, &req, &cp, 3); err == nil || !strings.Contains(err.Error(), "data volume") {
+	if err := i.runStep(ctx, &req, &cp, 3, "admin"); err == nil || !strings.Contains(err.Error(), "data volume") {
 		t.Fatalf("volume error = %v", err)
 	}
 
@@ -195,7 +195,7 @@ func TestRunStepAdditionalBranches(t *testing.T) {
 	req.Network = ""
 	req.Instance = ""
 	cp = checkpoint{Cluster: "c1", Image: "fp-vm", Volume: "plugin-vm-data", StoragePool: "default"}
-	if err := i.runStep(ctx, &req, &cp, 5); err != nil {
+	if err := i.runStep(ctx, &req, &cp, 5, "admin"); err != nil {
 		t.Fatalf("create error = %v", err)
 	}
 	if cp.Instance != "fleet-vm" {
@@ -205,7 +205,7 @@ func TestRunStepAdditionalBranches(t *testing.T) {
 	// Token issuance failure prevents publication.
 	i = New(Config{Store: mustStore(t), Auth: failingTokens{}})
 	cp = checkpoint{Cluster: "c1", Instance: "fleet-vm", Upstream: "http://192.0.2.30:8428"}
-	if err := i.runStep(ctx, &req, &cp, 9); err == nil || !strings.Contains(err.Error(), "token") {
+	if err := i.runStep(ctx, &req, &cp, 9, "admin"); err == nil || !strings.Contains(err.Error(), "token") {
 		t.Fatalf("token error = %v", err)
 	}
 
@@ -216,7 +216,7 @@ func TestRunStepAdditionalBranches(t *testing.T) {
 	req.Manifest.ID = "other-plugin"
 	req.Approvals = nil
 	i = New(Config{Store: st, Registry: registry})
-	if err := i.runStep(ctx, &req, &cp, 8); err != nil {
+	if err := i.runStep(ctx, &req, &cp, 8, "admin"); err != nil {
 		t.Fatalf("dynamic registration error = %v", err)
 	}
 	if _, ok := registry.Get("other-plugin"); !ok {
