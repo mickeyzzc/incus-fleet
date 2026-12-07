@@ -75,6 +75,9 @@ sudo RUNNER_VERSION=6.2.0 ./build-image.sh
 # -> image alias gitea-runner-amd64 on the local cluster
 ```
 
+If the target node has no `debian/13` alias, point the build at an existing
+Debian image fingerprint: `sudo BASE_IMAGE=<fingerprint> ./build-image.sh`.
+
 The script downloads the runner release, builds the sidecar with Go (or uses
 `SIDECAR_BIN`), installs Debian packages, Go (latest stable), Rust (minimal
 profile) and Node from the distribution, verifies the toolchains, then
@@ -182,6 +185,10 @@ container image or Docker actions would fail.
 - Delete the instance (uninstall) after use; a reinstall needs a fresh
   registration token. The status page and Gitea admin page show the runner
   state.
+
+> When changing a template value through the fleet API, send the full template
+> map. The config endpoint fills omitted keys from the manifest defaults, which
+> would reset values such as `gitea_url`.
 
 ## Native arm64 companion (Raspberry Pi)
 
