@@ -77,6 +77,11 @@ NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
 if ! command -v bun >/dev/null 2>&1; then
   log "installing Bun"
   npm install -g bun@1.4.3 --registry="$NPM_REGISTRY"
+  # The Node tarball's npm uses /usr/local/node as its global prefix, which is
+  # not on the runner PATH; expose the binaries next to node/npm.
+  for b in bun bunx; do
+    [ -x "/usr/local/node/bin/$b" ] && ln -sf "/usr/local/node/bin/$b" "/usr/local/bin/$b"
+  done
 fi
 bun --version
 protoc --version
