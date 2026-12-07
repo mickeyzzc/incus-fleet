@@ -34,6 +34,8 @@ RUSTUP_INIT="${RUSTUP_INIT:-}"
 RUSTUP_DIST_SERVER="${RUSTUP_DIST_SERVER:-}"
 RUSTUP_UPDATE_ROOT="${RUSTUP_UPDATE_ROOT:-}"
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmjs.org}"
+NODE_VERSION="${NODE_VERSION:-22.20.0}"
+NODE_MIRROR="${NODE_MIRROR:-https://nodejs.org/dist}"
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { echo "error: $*" >&2; exit 1; }
@@ -57,13 +59,20 @@ log "installing base packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-  ca-certificates curl git jq unzip xz-utils build-essential pkg-config make python3 protobuf-compiler nodejs npm
+  ca-certificates curl git jq unzip xz-utils build-essential pkg-config make python3 protobuf-compiler
 
-if ! command -v node >/dev/null 2>&1; then
-  die "node was not installed by the package manager"
-fi
+log "installing Node.js ${NODE_VERSION}"
+curl -fsSL "${NODE_MIRROR}/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-arm64.tar.xz" -o /tmp/node.tar.xz
+rm -rf /usr/local/node
+mkdir -p /usr/local/node
+tar -C /usr/local/node --strip-components=1 -xJf /tmp/node.tar.xz
+rm -f /tmp/node.tar.xz
+ln -sf /usr/local/node/bin/node /usr/local/bin/node
+ln -sf /usr/local/node/bin/npm /usr/local/bin/npm
+ln -sf /usr/local/node/bin/npx /usr/local/bin/npx
+node --version
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-[ "$NODE_MAJOR" -ge 20 ] || die "Node.js 20+ is required for runner actions (found $(node --version))"
+[ "$NODE_MAJOR" -ge 22 ] || die "Node.js 22+ is required for runner actions (found $(node --version))"
 
 if ! command -v bun >/dev/null 2>&1; then
   log "installing Bun"
