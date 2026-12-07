@@ -418,9 +418,12 @@ func TestWriterCloseWithQueuedBatch(t *testing.T) {
 	writer.Start(ctx)
 	writer.Enqueue([]telemetry.Series{{Name: "x", Points: []telemetry.Sample{{At: time.Now(), Value: 1}}}})
 	writer.Close()
+	// The assertion is eventual. Slow or loaded runners (for example a
+	// Raspberry Pi shared with other workloads) can take longer than a few
+	// seconds to schedule the flush goroutine.
 	select {
 	case <-received:
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("queued batch was not flushed on close")
 	}
 }
