@@ -79,8 +79,10 @@ Design choices:
 | --- | --- |
 | Base | Debian 13 system container |
 | Tools | Git, curl, jq, build-essential, make, cmake, Python 3 |
-| Languages | Go (latest stable at build time), Rust (rustup minimal) |
-| Node | Official 20 LTS tarball (not the distribution's npm package tree) |
+| Languages | Go (latest stable at build time), Rust (rustup minimal + rustfmt/clippy) |
+| Node | Official 22 LTS tarball (not the distribution's npm package tree) |
+| Bun | 1.4.3, for the Vue/Vitest jobs |
+| protoc | Debian `protobuf-compiler`, for the Rust agent's `prost-build` |
 | Runner | `gitea-runner` v6.2.0 |
 | Sidecar | ~9 MB static Go binary |
 | Boot | `gitea-runner-bootstrap` + two enabled systemd units |
@@ -222,6 +224,41 @@ jobs:
 
 <!-- screenshot: 06-workflow-green -->
 ![Both jobs green](images/case-runner/06-workflow-green.png)
+
+## Dogfooding: the fleet project's own CI
+
+We then pushed incus-fleet itself to an internal Gitea mirror and ran a Gitea
+Actions workflow on the `gitea-ci` branch. All five jobs ran on the fleet
+runners:
+
+| Job | Runner | Time |
+| --- | --- | --- |
+| Secret scan | `fleet-linux-amd64` | 20s |
+| Go build, test, coverage | `fleet-linux-amd64` | 49s |
+| Go build, test | `fleet-linux-arm64` (rpi400) | 1m53s |
+| Vue lint, typecheck, test, build | `fleet-linux-amd64` | 2m10s (77 files / 787 tests) |
+| Rust agent fmt, clippy, test | `fleet-linux-amd64` | 1m8s |
+
+**Run #7: 5 jobs, 2 dependencies, 100% success in 4m20s.**
+
+<!-- screenshot: 07-fleet-ci -->
+![The fleet project's green Gitea CI](images/case-runner/07-fleet-ci.png)
+
+Dogfooding surfaced three differences that only a real CI sees:
+
+1. Gitea's `REQUIRE_SIGNIN_VIEW=true` means checkout must carry a run token
+   (`secrets.GITHUB_TOKEN` / `GITEA_TOKEN`); anonymous clone fails.
+2. Vitest 5 workers fail on Node 20.19 with
+   `Cannot read properties of undefined (reading 'bind')`; Node 22 runs all
+   77 files / 787 tests.
+3. Go's `TestWriterCloseWithQueuedBatch` in `internal/remotewrite` is
+   load-sensitive; serializing the amd64 backend → frontend → agent jobs with
+   `needs` makes it stable.
+
+Host-mode Go coverage is **89.5%**, 0.5 points below the GitHub CI's 90% gate:
+a few privileged/environment-specific tests are skipped in the container. The
+Gitea workflow uses an 89% floor for this environment; the GitHub CI stays at
+90%.
 
 ## Long-term operation
 

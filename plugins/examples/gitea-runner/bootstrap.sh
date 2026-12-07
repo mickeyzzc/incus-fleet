@@ -69,6 +69,13 @@ for label in $LABELS; do
 done
 IFS=$OLDIFS
 
+RUST_CARGO=""
+if command -v rustup >/dev/null 2>&1; then
+  RUST_CARGO="$(RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo rustup which cargo 2>/dev/null || true)"
+fi
+RUST_PATH=""
+[ -n "$RUST_CARGO" ] && RUST_PATH="$(dirname "$RUST_CARGO"):"
+
 mkdir -p "$RUNNER_HOME" "$RUNNER_HOME/logs" "$RUNNER_HOME/cache" "$RUNNER_HOME/.cargo" "$RUNNER_HOME/go" "$RUNNER_HOME/go-build"
 chown "$RUNNER_USER:$RUNNER_USER" "$RUNNER_HOME" "$RUNNER_HOME/logs" "$RUNNER_HOME/cache" "$RUNNER_HOME/.cargo" "$RUNNER_HOME/go" "$RUNNER_HOME/go-build"
 # Keep the registration token and any other injected values private.
@@ -88,7 +95,7 @@ runner:
   capacity: $CAPACITY
   labels:$LABELS_YAML
   envs:
-    PATH: /usr/local/go/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+    PATH: ${RUST_PATH}/usr/local/go/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
     LANG: C.UTF-8
     LC_ALL: C.UTF-8
     RUSTUP_HOME: /usr/local/rustup

@@ -93,6 +93,7 @@ Slow or blocked upstreams can be bypassed without editing the script:
 | `GO_TARBALL` | use a pre-downloaded Go linux tarball instead of go.dev |
 | `RUSTUP_INIT` | use a pre-downloaded rustup-init instead of sh.rustup.rs |
 | `RUSTUP_DIST_SERVER` / `RUSTUP_UPDATE_ROOT` | rustup toolchain/update mirrors |
+| `NPM_REGISTRY` | npm registry for the Bun install |
 
 Example for a network where go.dev is slow:
 
@@ -150,7 +151,9 @@ The image ships:
 | Git, curl, jq, build-essential, pkg-config, make, cmake, Python 3 | Debian trixie packages |
 | Go | latest stable at image build time, `/usr/local/go` |
 | Rust | rustup minimal profile, `/usr/local/rustup` + `/usr/local/cargo` |
-| Node.js + npm | official 20 LTS tarball (no Debian npm package bloat) |
+| Node.js + npm | official 22 LTS tarball (no Debian npm package bloat) |
+| Bun | 1.4.3, used by the Vue/Vitest jobs |
+| protoc | Debian `protobuf-compiler`, for the Rust agent's `prost-build` |
 
 Host jobs do not get sudo. Tool caches live under the runner home
 (`/var/lib/gitea-runner`), which survives service restarts but is removed if
@@ -205,7 +208,8 @@ sudo GITEA_URL=http://gitea.example.com:3000 \
 ```
 
 Defaults: label `fleet-linux-arm64:host`, capacity 1, status port 8081, CPU quota
-300%, memory max 1800M. The installer writes `/etc/gitea-runner/runner.env`
+300%, memory max 1800M. The installer also adds Bun, protoc and the Rust
+`rustfmt`/`clippy` components. The installer writes `/etc/gitea-runner/runner.env`
 (0600) and enables both units. Re-running with an existing `.runner` does not
 need a token.
 

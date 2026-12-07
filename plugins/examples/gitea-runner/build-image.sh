@@ -28,8 +28,9 @@ GO_TARBALL="${GO_TARBALL:-}"
 RUSTUP_INIT="${RUSTUP_INIT:-}"
 RUSTUP_DIST_SERVER="${RUSTUP_DIST_SERVER:-}"
 RUSTUP_UPDATE_ROOT="${RUSTUP_UPDATE_ROOT:-}"
-NODE_VERSION="${NODE_VERSION:-20.19.2}"
+NODE_VERSION="${NODE_VERSION:-22.20.0}"
 NODE_MIRROR="${NODE_MIRROR:-https://nodejs.org/dist}"
+NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmjs.org}"
 IMAGE_ALIAS="${IMAGE_ALIAS:-gitea-runner-amd64}"
 ARCH="${ARCH:-amd64}"
 RUNNER_VERSION="${RUNNER_VERSION:-6.2.0}"
@@ -97,7 +98,7 @@ log "installing base packages"
 $INCUS exec "$BUILD_NAME" -- env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 update -qq
 $INCUS exec "$BUILD_NAME" -- env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
   ca-certificates curl wget git jq unzip zip xz-utils build-essential pkg-config make cmake \
-  python3 python3-venv openssh-client rsync file procps less vim-tiny tzdata
+  python3 python3-venv protobuf-compiler openssh-client rsync file procps less vim-tiny tzdata
 
 log "creating runner user and directories"
 $INCUS exec "$BUILD_NAME" -- sh -c '
@@ -162,6 +163,16 @@ $INCUS exec "$BUILD_NAME" -- sh -c '
   ln -sf /usr/local/cargo/bin/rustup /usr/local/bin/rustup
 '
 
+log "adding Rust components"
+$INCUS exec "$BUILD_NAME" -- sh -c '
+  set -eu
+  export RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
+  if [ -n "'"$RUSTUP_DIST_SERVER"'" ]; then export RUSTUP_DIST_SERVER="'"$RUSTUP_DIST_SERVER"'"; fi
+  if [ -n "'"$RUSTUP_UPDATE_ROOT"'" ]; then export RUSTUP_UPDATE_ROOT="'"$RUSTUP_UPDATE_ROOT"'"; fi
+  rustup component add rustfmt clippy
+  rustup component list --installed
+'
+
 log "installing Node.js ${NODE_VERSION}"
 case "$ARCH" in
   amd64) NODE_ARCH=x64 ;;
@@ -179,6 +190,15 @@ $INCUS exec "$BUILD_NAME" -- sh -c "
   ln -sf /usr/local/node/bin/npx /usr/local/bin/npx
 "
 
+log "installing Bun"
+$INCUS exec "$BUILD_NAME" -- sh -c "
+  set -eu
+  npm install -g bun@1.4.3 --registry='${NPM_REGISTRY}'
+  ln -sf /usr/local/node/bin/bun /usr/local/bin/bun
+  if [ -e /usr/local/node/bin/bunx ]; then ln -sf /usr/local/node/bin/bunx /usr/local/bin/bunx; fi
+  /usr/local/bin/bun --version
+"
+
 log "writing toolchain profile and enabling units"
 $INCUS exec "$BUILD_NAME" -- sh -c '
   cat > /etc/profile.d/runner-toolchains.sh <<"EOF"
@@ -194,9 +214,12 @@ log "verifying toolchains"
 $INCUS exec "$BUILD_NAME" -- sh -c '
   set -eu
   export RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
+  export PATH="$(dirname "$(rustup which cargo)"):$PATH"
   gitea-runner --version
   go version
   cargo --version
+  cargo fmt --version
+  cargo clippy --version
   node --version
   npm --version
   test -x /usr/local/bin/gitea-runner-status

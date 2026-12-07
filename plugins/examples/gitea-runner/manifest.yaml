@@ -8,7 +8,7 @@
 schema: fleet-plugin/v1
 id: gitea-runner
 name: Gitea Actions Runner
-version: 0.1.1
+version: 0.1.2
 publisher: mickeyzzc
 tier: community
 description: One-click Gitea Actions runner (host mode) with live health, Prometheus metrics and a fleet-proxied status page.

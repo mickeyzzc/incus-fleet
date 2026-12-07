@@ -33,6 +33,7 @@ GO_TARBALL="${GO_TARBALL:-}"
 RUSTUP_INIT="${RUSTUP_INIT:-}"
 RUSTUP_DIST_SERVER="${RUSTUP_DIST_SERVER:-}"
 RUSTUP_UPDATE_ROOT="${RUSTUP_UPDATE_ROOT:-}"
+NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmjs.org}"
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { echo "error: $*" >&2; exit 1; }
@@ -56,13 +57,20 @@ log "installing base packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-  ca-certificates curl git jq unzip xz-utils build-essential pkg-config make python3 nodejs npm
+  ca-certificates curl git jq unzip xz-utils build-essential pkg-config make python3 protobuf-compiler nodejs npm
 
 if ! command -v node >/dev/null 2>&1; then
   die "node was not installed by the package manager"
 fi
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
 [ "$NODE_MAJOR" -ge 20 ] || die "Node.js 20+ is required for runner actions (found $(node --version))"
+
+if ! command -v bun >/dev/null 2>&1; then
+  log "installing Bun"
+  npm install -g bun@1.4.3 --registry="$NPM_REGISTRY"
+fi
+bun --version
+protoc --version
 
 if ! id "$RUNNER_USER" >/dev/null 2>&1; then
   log "creating system user $RUNNER_USER"
@@ -107,6 +115,13 @@ if [ "$WITH_RUST" = "1" ] && [ ! -x /usr/local/cargo/bin/cargo ]; then
   ln -sf /usr/local/cargo/bin/cargo /usr/local/bin/cargo
   ln -sf /usr/local/cargo/bin/rustc /usr/local/bin/rustc
   ln -sf /usr/local/cargo/bin/rustup /usr/local/bin/rustup
+fi
+
+if [ "$WITH_RUST" = "1" ]; then
+  export RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
+  if [ -n "$RUSTUP_DIST_SERVER" ]; then export RUSTUP_DIST_SERVER; fi
+  if [ -n "$RUSTUP_UPDATE_ROOT" ]; then export RUSTUP_UPDATE_ROOT; fi
+  rustup component add rustfmt clippy
 fi
 
 log "installing gitea-runner ${RUNNER_VERSION}"

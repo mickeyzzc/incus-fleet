@@ -74,8 +74,8 @@ flowchart LR
 | 层 | 内容 |
 | --- | --- |
 | 基础 | Debian 13 系统容器 |
-| 工具链 | Git、curl、jq、build-essential、make、cmake、Python 3、Node 20+ |
-| 语言 | Go（构建时最新稳定版）、Rust（rustup minimal） |
+| 工具链 | Git、curl、jq、build-essential、make、cmake、Python 3、Node 22、Bun 1.4.3、protoc |
+| 语言 | Go（构建时最新稳定版）、Rust（rustup minimal + rustfmt/clippy） |
 | runner | `gitea-runner` v6.2.0（原 act_runner 的新一代） |
 | sidecar | 约 9 MB 的静态 Go 程序 |
 | 启动 | `gitea-runner-bootstrap` + 两个 systemd unit（已 enable） |
@@ -214,6 +214,31 @@ jobs:
 
 <!-- screenshot: 06-workflow-green -->
 ![双架构 workflow 全绿](images/case-runner/06-workflow-green.png)
+
+## 用自己的项目验收：fleet 的 Gitea CI
+
+最后，把 incus-fleet 自己推到新 Gitea 的内部镜像，在 `gitea-ci` 分支挂一份 Gitea Actions workflow，五个 job 全部落在 `fleet-linux-*` 上：
+
+| Job | Runner | 耗时 |
+| --- | --- | --- |
+| Secret scan | `fleet-linux-amd64` | 20s |
+| Go build, test, coverage | `fleet-linux-amd64` | 49s |
+| Go build, test | `fleet-linux-arm64`（rpi400） | 1m53s |
+| Vue lint, typecheck, test, build | `fleet-linux-amd64` | 2m10s（77 个测试文件 / 787 个用例） |
+| Rust agent fmt, clippy, test | `fleet-linux-amd64` | 1m8s |
+
+**Run #7：5 个任务、2 个依赖项、100% 成功，4m20s。**
+
+<!-- screenshot: 07-fleet-ci -->
+![fleet 项目的 Gitea CI 全绿](images/case-runner/07-fleet-ci.png)
+
+这次 dogfood 暴露了三个只有真实 CI 才看得见的环境差异：
+
+1. Gitea 的 `REQUIRE_SIGNIN_VIEW=true` 让 checkout 必须带 run token（`secrets.GITHUB_TOKEN` / `GITEA_TOKEN`），不能匿名 clone。
+2. Vitest 5 的 worker 在 Node 20.19 下报 `Cannot read properties of undefined (reading 'bind')`；换 Node 22 后 77 个测试文件、787 个用例全过。
+3. Go `internal/remotewrite` 的 `TestWriterCloseWithQueuedBatch` 对 CPU 负载敏感；把 amd64 的 backend → frontend → agent 用 `needs` 串行化后稳定。
+
+host-mode 容器的 Go 覆盖率是 **89.5%**，比 GitHub CI 的 90% 门槛低 0.5%——容器里少数特权/环境相关测试会跳过。Gitea workflow 为该环境使用 89% 门槛，GitHub CI 仍保持 90%。
 
 ## 长期运维
 
