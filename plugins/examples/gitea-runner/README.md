@@ -208,7 +208,7 @@ sudo GITEA_URL=http://gitea.example.com:3000 \
 ```
 
 Defaults: label `fleet-linux-arm64:host`, capacity 1, status port 8081, CPU quota
-300%, memory max 1800M. The installer also adds Bun, protoc and the Rust
+300%, memory max 1800M. The installer also adds Node.js 22, Bun, protoc and the Rust
 `rustfmt`/`clippy` components. The installer writes `/etc/gitea-runner/runner.env`
 (0600) and enables both units. Re-running with an existing `.runner` does not
 need a token.
