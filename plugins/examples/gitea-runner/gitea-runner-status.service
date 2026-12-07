@@ -1,0 +1,23 @@
+[Unit]
+Description=Gitea runner status page (incus-fleet plugin)
+After=gitea-runner.service
+Wants=gitea-runner.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/gitea-runner-status
+Environment=STATUS_ADDR=:8080
+Environment=RUNNER_HOME=/var/lib/gitea-runner
+Environment=RUNNER_METRICS=http://127.0.0.1:9101
+Environment=FLEET_CONFIG=/etc/fleet-plugin/config.env
+Restart=always
+RestartSec=5s
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ReadOnlyPaths=/etc/fleet-plugin
+ReadWritePaths=/var/lib/gitea-runner
+
+[Install]
+WantedBy=multi-user.target

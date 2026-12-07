@@ -1,0 +1,27 @@
+[Unit]
+Description=Gitea Actions runner (incus-fleet plugin, host mode)
+Documentation=https://github.com/mickeyzzc/incus-fleet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=runner
+Group=runner
+Environment=HOME=/var/lib/gitea-runner
+ExecStartPre=+/usr/local/bin/gitea-runner-bootstrap
+ExecStart=/usr/local/bin/gitea-runner -c /var/lib/gitea-runner/config.yaml daemon
+Restart=always
+RestartSec=5s
+TimeoutStopSec=90s
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
