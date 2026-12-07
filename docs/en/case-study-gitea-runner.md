@@ -251,9 +251,11 @@ Dogfooding surfaced three differences that only a real CI sees:
 2. Vitest 5 workers fail on Node 20.19 with
    `Cannot read properties of undefined (reading 'bind')`; Node 22 runs all
    77 files / 787 tests.
-3. Go's `TestWriterCloseWithQueuedBatch` in `internal/remotewrite` is
-   load-sensitive; serializing the amd64 backend → frontend → agent jobs with
-   `needs` makes it stable.
+3. Go's `TestWriterCloseWithQueuedBatch` in `internal/remotewrite` exposed a
+   real close race: if `run` selects `stop` before receiving the queued item,
+   the spool entry is never flushed. Serializing the amd64 backend → frontend →
+   agent jobs with `needs` worked around it; the writer now drains the queue on
+   stop/cancel (PR #36).
 
 Host-mode Go coverage is **89.5%**, 0.5 points below the GitHub CI's 90% gate:
 a few privileged/environment-specific tests are skipped in the container. The
