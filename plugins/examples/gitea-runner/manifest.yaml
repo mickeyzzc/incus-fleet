@@ -1,0 +1,75 @@
+# Gitea Actions runner as an incus-fleet service plugin.
+#
+# The plugin image is built once per architecture by build-image.sh and
+# published as a local Incus alias (no OCI registry needed). Installing the
+# plugin creates one container, injects the values below into
+# /etc/fleet-plugin/config.env, and the image's bootstrap registers the runner
+# with Gitea and starts it under systemd.
+schema: fleet-plugin/v1
+id: gitea-runner
+name: Gitea Actions Runner
+version: 0.1.2
+publisher: mickeyzzc
+tier: community
+description: One-click Gitea Actions runner (host mode) with live health, Prometheus metrics and a fleet-proxied status page.
+homepage: https://github.com/mickeyzzc/incus-fleet
+
+artifact:
+  image:
+    source: local-tarball
+    reference: gitea-runner-amd64
+    architectures: [amd64]
+  size_hints:
+    min_memory_mb: 2048
+    min_disk_gb: 30
+
+install:
+  defaults:
+    cpu: 2
+    memory_mb: 4096
+    root_disk_gb: 40
+    # This is the network *mode* (managed|overlay); the concrete network name
+    # (for example incusbr0) is supplied by the install request.
+    network: managed
+  # No data disk is used (the runner keeps caches on its root disk), but the
+  # manifest validator requires a filesystem value even for an optional disk.
+  data_disk:
+    required: false
+    filesystem: ext4
+  templates:
+    - name: gitea_url
+      label: Gitea instance URL (reachable from the runner)
+      type: text
+      default: "http://gitea.example.com:3000"
+    - name: registration_token
+      label: Runner registration token (Admin > Actions > Runners; expires in 1h)
+      type: text
+      default: ""
+    - name: runner_name
+      label: Runner name
+      type: text
+      default: "fleet-runner"
+    - name: runner_labels
+      label: Runner labels (comma separated; host schema)
+      type: text
+      default: "fleet-linux-amd64:host"
+    - name: runner_capacity
+      label: Concurrent jobs
+      type: choice
+      options: ["1", "2", "4"]
+      default: "2"
+
+capabilities:
+  deploy_instance: true
+  proxy_ui:
+    path_prefix: /plugin-ui/gitea-runner/
+    upstream_port: 8080
+
+health:
+  endpoint: /healthz
+  initial_delay_seconds: 20
+  interval_seconds: 10
+  failure_threshold: 12
+
+permissions:
+  host: [api_proxy]

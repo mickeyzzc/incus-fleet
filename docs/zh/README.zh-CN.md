@@ -120,6 +120,7 @@ HTTP API 见 [docs/zh/api.md](api.md)，日常操作见
 | 插件系统 | [docs/en/plugins.md](../en/plugins.md) | [docs/zh/plugins.md](plugins.md) |
 | 插件一键接入与默认模板 | [docs/en/plugins-one-click.md](../en/plugins-one-click.md) | [docs/zh/plugins-one-click.md](plugins-one-click.md) |
 | 服务插件规范与打包 | [docs/en/plugin-spec.md](../en/plugin-spec.md) | [docs/zh/plugin-spec.md](plugin-spec.md) |
+| Gitea Actions runner 实战 | [docs/en/case-study-gitea-runner.md](../en/case-study-gitea-runner.md) | [docs/zh/case-study-gitea-runner.md](case-study-gitea-runner.md) |
 | 架构 | [docs/en/architecture.md](../en/architecture.md) | [docs/zh/architecture.md](architecture.md) |
 | 部署 | [docs/en/deployment.md](../en/deployment.md) | [docs/zh/deployment.md](deployment.md) |
 | HTTP API | [docs/en/api.md](../en/api.md) | [docs/zh/api.md](api.md) |

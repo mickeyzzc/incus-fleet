@@ -128,6 +128,7 @@ The instance drawer monitors CPU, memory, disk, and network every 3 seconds:
 | Plugin system | [docs/en/plugins.md](docs/en/plugins.md) | [docs/zh/plugins.md](docs/zh/plugins.md) |
 | One-click plugin install | [docs/en/plugins-one-click.md](docs/en/plugins-one-click.md) | [docs/zh/plugins-one-click.md](docs/zh/plugins-one-click.md) |
 | Plugin specification | [docs/en/plugin-spec.md](docs/en/plugin-spec.md) | [docs/zh/plugin-spec.md](docs/zh/plugin-spec.md) |
+| Gitea Actions runner case study | [docs/en/case-study-gitea-runner.md](docs/en/case-study-gitea-runner.md) | [docs/zh/case-study-gitea-runner.md](docs/zh/case-study-gitea-runner.md) |
 | Architecture | [docs/en/architecture.md](docs/en/architecture.md) | [docs/zh/architecture.md](docs/zh/architecture.md) |
 | Deployment | [docs/en/deployment.md](docs/en/deployment.md) | [docs/zh/deployment.md](docs/zh/deployment.md) |
 | HTTP API | [docs/en/api.md](docs/en/api.md) | [docs/zh/api.md](docs/zh/api.md) |
