@@ -236,7 +236,7 @@ jobs:
 
 1. Gitea 的 `REQUIRE_SIGNIN_VIEW=true` 让 checkout 必须带 run token（`secrets.GITHUB_TOKEN` / `GITEA_TOKEN`），不能匿名 clone。
 2. Vitest 5 的 worker 在 Node 20.19 下报 `Cannot read properties of undefined (reading 'bind')`；换 Node 22 后 77 个测试文件、787 个用例全过。
-3. Go `internal/remotewrite` 的 `TestWriterCloseWithQueuedBatch` 对 CPU 负载敏感；把 amd64 的 backend → frontend → agent 用 `needs` 串行化后稳定。
+3. Go `internal/remotewrite` 的 `TestWriterCloseWithQueuedBatch` 暴露了 writer `Close` 的真实竞态：`stop` 先被 select 命中时，队列里还没取走的 spool 项不会 flush。先把 amd64 的 backend → frontend → agent 用 `needs` 串行化绕过，随后修复 writer（stop/取消时先 drain 队列，PR #36）。
 
 host-mode 容器的 Go 覆盖率是 **89.5%**，比 GitHub CI 的 90% 门槛低 0.5%——容器里少数特权/环境相关测试会跳过。Gitea workflow 为该环境使用 89% 门槛，GitHub CI 仍保持 90%。
 
