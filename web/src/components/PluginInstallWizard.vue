@@ -135,6 +135,12 @@ function confirm(): void {
       filesystem: form.filesystem.trim() || undefined,
       mount_point: form.mountPoint.trim() || undefined,
     }
+    const approvals = (selected.value.effects ?? [])
+      .map((effect) => effect.key)
+      .filter((key): key is string => Boolean(key))
+    if (approvals.length > 0) {
+      request.approvals = approvals
+    }
     if (form.lanEnabled && form.lanIp.trim()) {
       request.lan_access = true
       request.lan_listen_ip = form.lanIp.trim()
@@ -275,7 +281,9 @@ function confirm(): void {
       <ul class="wizard-effects">
         <li v-for="(effect, index) in selected?.effects ?? []" :key="index">
           <span class="effect-label">{{ t('plugins.wizard.effectLabel') }}: {{ humanText(effect.sentence) }}</span>
-          <span class="muted">{{ t('plugins.wizard.consequenceLabel') }}: {{ humanText(effect.consequence) }}</span>
+          <span v-if="effect.consequence" class="muted">
+            {{ t('plugins.wizard.consequenceLabel') }}: {{ humanText(effect.consequence) }}
+          </span>
         </li>
       </ul>
       <label class="wizard-accept">

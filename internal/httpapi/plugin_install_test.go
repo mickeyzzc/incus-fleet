@@ -53,6 +53,13 @@ func TestPluginOneClickInstall(t *testing.T) {
 		catalog.Catalog[2].ID != "hive" || catalog.Catalog[3].ID != "bell" {
 		t.Fatalf("catalog = %#v", catalog.Catalog)
 	}
+	if effects := catalog.Catalog[0].Effects; len(effects) != 2 ||
+		effects[0].Key != "metrics.query_url" || effects[1].Key != "metrics.remote_write_url" {
+		t.Fatalf("vm effects = %#v", effects)
+	}
+	if effects := catalog.Catalog[1].Effects; len(effects) != 1 || effects[0].Key != "logs.query_url" {
+		t.Fatalf("vmlogs effects = %#v", effects)
+	}
 
 	rec = f.request(t, http.MethodPost, "/api/v1/plugins/install",
 		`{"id":"vm","upstream":"http://127.0.0.1:8428"}`, cookie, "")

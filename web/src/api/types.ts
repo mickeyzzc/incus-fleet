@@ -1034,9 +1034,11 @@ export interface PluginUI {
 
 /** One human sentence plus its consequence, shown before install approval. */
 export interface PluginEffect {
+  /** Wiring key approved when the operator accepts the effects. */
+  key?: string
   /** i18n key or plain sentence; the shell resolves keys when they exist. */
   sentence: string
-  consequence: string
+  consequence?: string
 }
 
 export interface PluginListResponse {

@@ -29,7 +29,7 @@ function catalog(overrides: Partial<PluginCatalogEntry> = {}): PluginCatalogEntr
     default_disk: '20GiB',
     default_network: 'incusbr0',
     effects: [
-      { sentence: 'metrics', consequence: 'consequenceMetrics' },
+      { key: 'metrics.query_url', sentence: 'metrics', consequence: 'consequenceMetrics' },
       { sentence: 'Fleet will show a new menu entry', consequence: 'Nothing is removed' },
     ],
     ...overrides,
@@ -126,6 +126,7 @@ describe('PluginInstallWizard', () => {
       network: 'incusbr0',
       filesystem: 'ext4',
       mount_point: '/data',
+      approvals: ['metrics.query_url'],
     }])
   })
 

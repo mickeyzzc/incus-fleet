@@ -46,6 +46,15 @@ type pluginCatalogItem struct {
 	// third-party plugin bundles. Built-ins use InstallHook directly.
 	InstallScriptFile string `json:"install_script_file,omitempty"`
 	InstallHook       string `json:"-"`
+	// Effects are the wiring changes the operator approves in the wizard.
+	// Each key is sent back as an approval on install.
+	Effects []pluginEffectView `json:"effects,omitempty"`
+}
+
+type pluginEffectView struct {
+	Key         string `json:"key"`
+	Sentence    string `json:"sentence"`
+	Consequence string `json:"consequence,omitempty"`
 }
 
 var builtinPluginCatalog = []pluginCatalogItem{
@@ -135,6 +144,11 @@ func (a *API) listPluginCatalog(w http.ResponseWriter, _ *http.Request) {
 // in plugins.dir. Each manifest is a plugin.json plus optional install script.
 func (a *API) pluginCatalog() []pluginCatalogItem {
 	items := append([]pluginCatalogItem{}, builtinPluginCatalog...)
+	for index := range items {
+		if m, ok := plugin.BuiltinManifest(items[index].ID); ok {
+			items[index].Effects = effectsFromManifest(m)
+		}
+	}
 	dir := strings.TrimSpace(a.pluginsConfig.Dir)
 	if dir == "" {
 		return items
@@ -227,10 +241,20 @@ func (a *API) manifestSignatureValid(m *plugin.Manifest, dir string, raw []byte)
 	return plugin.VerifySignature(raw, string(sig), key)
 }
 
+func effectsFromManifest(m plugin.Manifest) []pluginEffectView {
+	effects := make([]pluginEffectView, 0, len(m.Capabilities.Wiring))
+	for _, wiring := range m.Capabilities.Wiring {
+		effects = append(effects, pluginEffectView{Key: wiring.Key, Sentence: wiring.Effect})
+	}
+
+	return effects
+}
+
 func catalogItemFromManifest(m *plugin.Manifest) pluginCatalogItem {
 	item := pluginCatalogItem{
 		ID: m.ID, Name: m.Name, Description: m.Description,
 		UIPath: "/plugin/" + m.ID, HealthPath: m.Health.Endpoint,
+		Effects: effectsFromManifest(*m),
 	}
 	for _, wiring := range m.Capabilities.Wiring {
 		item.Wiring = wiring.Key
