@@ -186,7 +186,8 @@ func TestInstallTaskAttachesLANProxy(t *testing.T) {
 		t.Fatalf("proxy device = %#v", device)
 	}
 	entry, err := st.GetInstalledPlugin(context.Background(), "vm")
-	if err != nil || entry.ExternalURL != "http://192.0.2.21:18428" {
+	if err != nil || entry.ExternalURL != "http://192.0.2.21:18428" ||
+		entry.Upstream != "http://192.0.2.21:18428" {
 		t.Fatalf("installed plugin = %#v err=%v", entry, err)
 	}
 }

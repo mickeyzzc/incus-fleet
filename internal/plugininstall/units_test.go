@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -252,6 +253,26 @@ func TestClosedStoreFailurePaths(t *testing.T) {
 		t.Fatal("expected saveProgress error")
 	}
 	i.finish(context.Background(), &store.HostTask{ID: "x", Type: TaskType}, errors.New("example failure"))
+}
+
+func TestWaitHealthyAtUsesOverrideBase(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" {
+			t.Errorf("probe path = %q", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	st := mustStore(t)
+	i := New(Config{Store: st, HTTPClient: srv.Client(), Sleep: func(context.Context, time.Duration) error { return nil }})
+	req := testRequest(t)
+	req.HealthDelayMS = 1
+	req.HealthIntervalMS = 1
+	req.HealthFailureThreshold = 2
+	cp := checkpoint{Cluster: "c1", Instance: "fleet-vm"}
+	if _, err := i.waitHealthyAt(context.Background(), &req, &cp, srv.URL); err != nil {
+		t.Fatalf("waitHealthyAt() error = %v", err)
+	}
 }
 
 func TestWaitHealthyStopsOnCanceledSleep(t *testing.T) {
