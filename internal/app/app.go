@@ -296,7 +296,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger, opts ...O
 		Store: st, Instances: instancesService, Clusters: manager,
 		Images: plugininstall.ClusterImageResolver{Manager: manager, Copier: instancesService},
 		Auth:   authenticator, Registry: registry, SigningKey: []byte(signingKey),
-		WebhookSecret: webhookSecret, Logger: logger,
+		WebhookSecret: webhookSecret, Logger: logger, Users: authenticator,
 	})
 	applyWiring()
 

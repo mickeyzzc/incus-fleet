@@ -142,6 +142,17 @@ type Config struct {
 	// deployments where the instance address is not the probe address).
 	HealthBaseURL string
 	Logger        *slog.Logger
+	// Users resolves the task owner's username to a user id so issued plugin
+	// tokens bind to a real principal (API-driven installs run without a
+	// session user context). When nil or the owner is unknown, tokens bind to
+	// the bootstrap principal.
+	Users UserLookup
+}
+
+// UserLookup resolves one local account by username (satisfied by
+// *auth.Authenticator).
+type UserLookup interface {
+	GetUserByUsername(ctx context.Context, username string) (auth.User, error)
 }
 
 // Installer executes plugin install tasks.
@@ -428,7 +439,7 @@ func (i *Installer) execute(ctx context.Context, task *store.HostTask) error {
 			i.rollback(ctx, task, cp.Step)
 			return ErrCanceled
 		}
-		if err := i.runStep(ctx, &req, &cp, step); err != nil {
+		if err := i.runStep(ctx, &req, &cp, step, task.CreatedBy); err != nil {
 			i.rollback(ctx, task, cp.Step)
 			return fmt.Errorf("plugininstall: step %s: %w", stepNames[step], err)
 		}
@@ -471,7 +482,7 @@ func decodeCheckpoint(raw string) checkpoint {
 	return cp
 }
 
-func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, step int) error {
+func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, step int, owner string) error {
 	switch step {
 	case 0: // validate
 		return req.Manifest.Validate()
@@ -597,17 +608,40 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 			return err
 		}
 		script := plugin.ConfigScript(values)
-		if err := i.cfg.Instances.UploadFile(cp.Cluster, cp.Instance, "/tmp/fleet-plugin-config.sh", []byte(script)); err != nil {
-			return fmt.Errorf("upload config: %w", err)
+		// The instance was started moments ago; the SFTP relay and the exec
+		// path are not always serving yet (observed: push reports success but
+		// the file is absent, exec fails with PID errors). Retry the
+		// push+run pair until the instance is actually serving, per the
+		// plugin spec's "wait for IPv4 before installing".
+		const injectAttempts = 5
+		injectSleep := 3 * time.Second
+		var lastErr error
+		for attempt := 0; attempt < injectAttempts; attempt++ {
+			if attempt > 0 && i.cfg.Sleep != nil {
+				if err := i.cfg.Sleep(ctx, injectSleep); err != nil {
+					return err
+				}
+			}
+			lastErr = i.cfg.Instances.UploadFile(cp.Cluster, cp.Instance, "/tmp/fleet-plugin-config.sh", []byte(script))
+			if lastErr != nil {
+				continue
+			}
+			var result instances.OpsResult
+			result, lastErr = i.cfg.Instances.RunOps(ctx, cp.Cluster, cp.Instance, instances.OpsRequest{
+				Action: "run-script", Script: "sh /tmp/fleet-plugin-config.sh",
+			})
+			if lastErr != nil {
+				continue
+			}
+			if result.ExitCode != 0 {
+				lastErr = fmt.Errorf("config script exited %d: %s", result.ExitCode, result.Stderr)
+				continue
+			}
+			lastErr = nil
+			break
 		}
-		result, err := i.cfg.Instances.RunOps(ctx, cp.Cluster, cp.Instance, instances.OpsRequest{
-			Action: "run-script", Script: "sh /tmp/fleet-plugin-config.sh",
-		})
-		if err != nil {
-			return err
-		}
-		if result.ExitCode != 0 {
-			return fmt.Errorf("config script exited %d: %s", result.ExitCode, result.Stderr)
+		if lastErr != nil {
+			return lastErr
 		}
 	case 7: // health check gates wiring activation
 		upstream, err := i.waitHealthy(ctx, req, cp)
@@ -657,9 +691,26 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 			Cluster: cp.Cluster, Instance: cp.Instance, Enabled: true,
 		}
 		if i.cfg.Auth != nil {
+			// Bind the token to the task owner's user; API-driven installs run
+			// without a session user context and fall back to the bootstrap
+			// principal (CreateAPIToken refuses empty user ids).
+			userID := ""
+			if i.cfg.Users != nil && strings.TrimSpace(owner) != "" {
+				u, err := i.cfg.Users.GetUserByUsername(ctx, owner)
+				if err != nil && !errors.Is(err, auth.ErrUserNotFound) {
+					return fmt.Errorf("resolve install owner %q: %w", owner, err)
+				}
+				if err == nil {
+					userID = u.ID
+				}
+			}
+			if userID == "" {
+				userID = auth.BootstrapUserID
+			}
 			token, _, err := i.cfg.Auth.CreateAPIToken(ctx, auth.CreateTokenRequest{
 				Name: "plugin-" + req.PluginID, Scopes: []auth.Scope{auth.ScopeReadPlugins},
 				PluginID: req.PluginID, InstanceID: cp.Instance,
+				UserID: userID, Username: owner,
 			})
 			if err != nil {
 				return fmt.Errorf("issue plugin token: %w", err)
