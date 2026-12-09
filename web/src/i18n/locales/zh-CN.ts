@@ -138,6 +138,7 @@ export default {
       lanIp: '局域网地址',
       lanPort: '局域网端口',
       lanHint: 'Incus 网桥之外的客户端可通过 {url} 访问该服务。',
+      lanInvalid: '请填写局域网地址，端口需在 1–65535 之间。',
       advanced: '高级选项',
       filesystem: '文件系统',
       mountPoint: '挂载点',

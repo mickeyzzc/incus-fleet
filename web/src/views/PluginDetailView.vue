@@ -90,13 +90,6 @@ function toggle(): void {
   }
 }
 
-function reinstall(): void {
-  if (entry.value) {
-    void plugins.startInstall({ id: entry.value.id })
-    detailTab.value = 'overview'
-  }
-}
-
 async function uninstall(): Promise<void> {
   if (!canUninstall.value || !entry.value) {
     return
@@ -222,7 +215,6 @@ function statusText(value: string): string {
               <el-button @click="toggle">
                 {{ entry.enabled ? t('plugins.detail.stop') : t('plugins.detail.start') }}
               </el-button>
-              <el-button @click="reinstall">{{ t('plugins.detail.reinstall') }}</el-button>
             </div>
 
             <PluginTaskPanel

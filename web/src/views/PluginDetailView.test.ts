@@ -43,7 +43,7 @@ function plugin(overrides: Partial<PluginEntry> = {}): PluginEntry {
   }
 }
 
-async function render(id = 'vm', entry = plugin(), failLoad = false, role = 'admin') {
+async function render(id = 'vm', entry = plugin(), failLoad = false, role: 'admin' | 'operator' | 'viewer' = 'admin') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuthStore()

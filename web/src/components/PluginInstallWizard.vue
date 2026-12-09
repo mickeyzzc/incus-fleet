@@ -57,6 +57,13 @@ const lanPreview = computed(() => {
   const port = form.lanPort.trim() || String(selected.value?.port ?? '')
   return form.lanIp.trim() && port ? `http://${form.lanIp.trim()}:${port}` : ''
 })
+const lanValid = computed(() => {
+  if (!form.lanEnabled) return true
+  const port = Number(form.lanPort)
+  return form.lanIp.trim() !== '' && Number.isInteger(port) && port > 0 && port <= 65535
+})
+const networkOptions = computed(() =>
+  props.clusters.find((item) => item.name === form.cluster)?.networks ?? [])
 const canAdvance = computed(() => {
   if (step.value !== 0) {
     return true
@@ -112,7 +119,7 @@ function back(): void {
 }
 
 function confirm(): void {
-  if (!accepted.value || !selected.value) {
+  if (!accepted.value || !selected.value || !lanValid.value) {
     return
   }
   if (deploysInstance.value) {
@@ -219,7 +226,9 @@ function confirm(): void {
           <el-input v-model="form.disk" />
         </el-form-item>
         <el-form-item :label="t('plugins.wizard.network')">
-          <el-input v-model="form.network" />
+          <el-select v-model="form.network" filterable allow-create default-first-option style="width: 100%">
+            <el-option v-for="network in networkOptions" :key="network" :label="network" :value="network" />
+          </el-select>
         </el-form-item>
       </div>
       <div class="wizard-lan">
@@ -242,6 +251,7 @@ function confirm(): void {
             </el-form-item>
           </div>
           <p v-if="lanPreview" class="muted">{{ t('plugins.wizard.lanHint', { url: lanPreview }) }}</p>
+          <p v-if="!lanValid" class="lan-error">{{ t('plugins.wizard.lanInvalid') }}</p>
         </template>
       </div>
       <details class="wizard-advanced">
@@ -289,7 +299,7 @@ function confirm(): void {
         v-else
         type="primary"
         :loading="loading"
-        :disabled="!accepted"
+        :disabled="!accepted || !lanValid"
         @click="confirm"
       >
         {{ t('plugins.wizard.install') }}
@@ -304,6 +314,7 @@ function confirm(): void {
 .wizard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
 .wizard-upstream { width: 100%; }
 .wizard-lan { border-top: 1px solid var(--el-border-color-lighter); padding-top: 12px; margin-bottom: 12px; }
+.lan-error { margin: 0; color: var(--el-color-danger); font-size: 12px; }
 .wizard-advanced { border-top: 1px solid var(--el-border-color-lighter); padding-top: 12px; }
 .wizard-advanced summary { cursor: pointer; font-size: 13px; color: var(--el-text-color-secondary); }
 .wizard-effects-title { margin: 0 0 4px; font-size: 14px; }

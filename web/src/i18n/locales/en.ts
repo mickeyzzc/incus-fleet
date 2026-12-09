@@ -138,6 +138,7 @@ export default {
       lanIp: 'LAN address',
       lanPort: 'LAN port',
       lanHint: 'Clients outside the Incus bridge reach the service at {url}.',
+      lanInvalid: 'Enter a LAN address and a port between 1 and 65535.',
       advanced: 'Advanced',
       filesystem: 'Filesystem',
       mountPoint: 'Mount point',
