@@ -650,7 +650,26 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 			return lastErr
 		}
 	case 7: // health check gates wiring activation
-		upstream, err := i.waitHealthy(ctx, req, cp)
+		// Attach the LAN proxy before probing: the task may run on a fleet node
+		// that cannot route the instance's bridge subnet, while the LAN address
+		// is reachable from every node and is what external clients use.
+		healthBase := ""
+		if req.LANAccess {
+			if err := i.ensureLANProxy(ctx, req, cp); err != nil {
+				return err
+			}
+			port := req.LANPort
+			if port == 0 {
+				port = pluginUpstreamPort(req.Manifest)
+			}
+			healthBase = fmt.Sprintf("http://%s:%d", strings.TrimSpace(req.LANListenIP), port)
+		}
+		upstream, err := i.waitHealthyAt(ctx, req, cp, healthBase)
+		if req.LANAccess && err == nil {
+			// Publish the address that is reachable from every fleet node, not
+			// just from the member's bridge.
+			upstream = healthBase
+		}
 		if err != nil {
 			if i.cfg.Store != nil {
 				_ = i.cfg.Store.RecordPluginHealth(ctx, &store.PluginHealthSample{
@@ -665,11 +684,6 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 			})
 		}
 		cp.Upstream = upstream
-		if req.LANAccess {
-			if err := i.ensureLANProxy(ctx, req, cp); err != nil {
-				return err
-			}
-		}
 	case 8: // activate approved wiring
 		if i.cfg.Registry == nil {
 			return errors.New("plugin registry is not configured")
@@ -804,6 +818,12 @@ func (i *Installer) rollback(_ context.Context, task *store.HostTask, completed 
 }
 
 func (i *Installer) waitHealthy(ctx context.Context, req *Request, cp *checkpoint) (string, error) {
+	return i.waitHealthyAt(ctx, req, cp, "")
+}
+
+// waitHealthyAt probes the health endpoint, optionally through an explicit
+// base URL (the LAN address) instead of the instance bridge address.
+func (i *Installer) waitHealthyAt(ctx context.Context, req *Request, cp *checkpoint, overrideBase string) (string, error) {
 	// A connect-only plugin points at a service fleet did not create. The
 	// operator supplied the URL, so do not gate the install on a probe of a
 	// service that may not be running yet.
@@ -834,6 +854,9 @@ func (i *Installer) waitHealthy(ctx context.Context, req *Request, cp *checkpoin
 
 	base := i.cfg.HealthBaseURL
 	if base == "" {
+		base = overrideBase
+	}
+	if base == "" {
 		base = upstream
 	}
 	url := strings.TrimRight(base, "/") + endpoint
@@ -855,6 +878,7 @@ func (i *Installer) waitHealthy(ctx context.Context, req *Request, cp *checkpoin
 	if err := i.cfg.Sleep(ctx, delay); err != nil {
 		return "", err
 	}
+	lastDetail := "no response"
 	for attempt := 1; attempt <= threshold; attempt++ {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
@@ -866,6 +890,9 @@ func (i *Installer) waitHealthy(ctx context.Context, req *Request, cp *checkpoin
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 				return upstream, nil
 			}
+			lastDetail = fmt.Sprintf("status %d", resp.StatusCode)
+		} else {
+			lastDetail = err.Error()
 		}
 		if attempt < threshold {
 			if err := i.cfg.Sleep(ctx, interval); err != nil {
@@ -874,7 +901,7 @@ func (i *Installer) waitHealthy(ctx context.Context, req *Request, cp *checkpoin
 		}
 	}
 
-	return "", fmt.Errorf("%w: plugin %s did not become healthy after %d probes", ErrInvalidRequest, req.PluginID, threshold)
+	return "", fmt.Errorf("%w: plugin %s did not become healthy after %d probes (last: %s)", ErrInvalidRequest, req.PluginID, threshold, lastDetail)
 }
 
 func healthPort(req *Request) int {
