@@ -53,6 +53,7 @@ type InstanceOps interface {
 	UploadFile(clusterName, name, filePath string, content []byte) error
 	CreateVolume(clusterName, pool string, req instances.VolumeRequest) error
 	DeleteVolume(clusterName, pool, name string) error
+	MkdirDir(clusterName, name, dir string) error
 	AttachDevice(ctx context.Context, clusterName, name string, req instances.DeviceRequest) (instances.Detail, error)
 }
 
@@ -625,12 +626,12 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 		if err != nil {
 			return err
 		}
-		script := plugin.ConfigScript(values)
-		// The instance was started moments ago; the SFTP relay and the exec
-		// path are not always serving yet (observed: push reports success but
-		// the file is absent, exec fails with PID errors). Retry the
-		// push+run pair until the instance is actually serving, per the
-		// plugin spec's "wait for IPv4 before installing".
+		content := []byte(plugin.ConfigEnv(values))
+		// The instance was started moments ago, so its file relay is not
+		// always serving yet: retry the upload. Writing the env file through
+		// the file API instead of running a script also works on OCI service
+		// images that ship no shell (VictoriaLogs).
+		_ = i.cfg.Instances.MkdirDir(cp.Cluster, cp.Instance, "/etc/fleet-plugin")
 		const injectAttempts = 5
 		injectSleep := 3 * time.Second
 		var lastErr error
@@ -640,23 +641,10 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 					return err
 				}
 			}
-			lastErr = i.cfg.Instances.UploadFile(cp.Cluster, cp.Instance, "/tmp/fleet-plugin-config.sh", []byte(script))
-			if lastErr != nil {
-				continue
+			lastErr = i.cfg.Instances.UploadFile(cp.Cluster, cp.Instance, "/etc/fleet-plugin/config.env", content)
+			if lastErr == nil {
+				break
 			}
-			var result instances.OpsResult
-			result, lastErr = i.cfg.Instances.RunOps(ctx, cp.Cluster, cp.Instance, instances.OpsRequest{
-				Action: "run-script", Script: "sh /tmp/fleet-plugin-config.sh",
-			})
-			if lastErr != nil {
-				continue
-			}
-			if result.ExitCode != 0 {
-				lastErr = fmt.Errorf("config script exited %d: %s", result.ExitCode, result.Stderr)
-				continue
-			}
-			lastErr = nil
-			break
 		}
 		if lastErr != nil {
 			return lastErr

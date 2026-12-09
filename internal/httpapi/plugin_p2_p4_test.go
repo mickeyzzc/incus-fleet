@@ -144,6 +144,7 @@ func (testInstallInstances) CreateVolume(string, string, instances.VolumeRequest
 	return nil
 }
 func (testInstallInstances) DeleteVolume(string, string, string) error { return nil }
+func (testInstallInstances) MkdirDir(string, string, string) error     { return nil }
 func (testInstallInstances) AttachDevice(context.Context, string, string, instances.DeviceRequest) (instances.Detail, error) {
 	return instances.Detail{}, nil
 }

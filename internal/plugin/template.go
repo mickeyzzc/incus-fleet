@@ -96,6 +96,28 @@ func ConfigScript(values map[string]string) string {
 	return out.String()
 }
 
+// ConfigEnv renders the same values as the env file itself. Writing it
+// through the file API works on images that ship no shell (OCI service
+// images), where running ConfigScript would fail with "Command not found".
+func ConfigEnv(values map[string]string) string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	var out strings.Builder
+	for _, key := range keys {
+		if !configKeyRE.MatchString(key) {
+			continue
+		}
+		value := strings.ReplaceAll(values[key], "'", `'\''`)
+		fmt.Fprintf(&out, "%s='%s'\n", key, value)
+	}
+
+	return out.String()
+}
+
 // DataDiskScript returns the format/mount/fstab step for an allocated data
 // volume. The device is a fixed Incus custom-volume path and the mount point is
 // validated by Manifest.Validate before this function is called.

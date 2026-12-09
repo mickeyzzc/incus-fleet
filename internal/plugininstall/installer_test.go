@@ -31,6 +31,7 @@ type fakeInstances struct {
 	ip           string
 	scriptCalls  []string
 	attached     []instances.DeviceRequest
+	attachErr    error
 }
 
 func (f *fakeInstances) Create(_ context.Context, _ string, _ instances.CreateRequest) (instances.Detail, error) {
@@ -72,8 +73,10 @@ func (f *fakeInstances) DeleteVolume(_, _, _ string) error {
 
 func (f *fakeInstances) AttachDevice(_ context.Context, _, _ string, req instances.DeviceRequest) (instances.Detail, error) {
 	f.attached = append(f.attached, req)
-	return instances.Detail{}, nil
+	return instances.Detail{}, f.attachErr
 }
+
+func (f *fakeInstances) MkdirDir(_, _, _ string) error { return nil }
 
 type fakeClusters struct{}
 
@@ -229,7 +232,7 @@ func TestInstallTaskRunsCheckpointsAndActivatesWiring(t *testing.T) {
 	if got, ok := registry.WiringValue("metrics.query_url"); !ok || !strings.Contains(got, "192.0.2.50") {
 		t.Fatalf("wiring = %q %v", got, ok)
 	}
-	if ops.volumes != 1 || ops.created != 1 || len(ops.scriptCalls) < 2 {
+	if ops.volumes != 1 || ops.created != 1 || len(ops.scriptCalls) < 1 || ops.uploads < 1 {
 		t.Fatalf("provision calls: volumes=%d created=%d scripts=%d", ops.volumes, ops.created, len(ops.scriptCalls))
 	}
 
@@ -395,8 +398,11 @@ func TestInstallTaskStepFailurePaths(t *testing.T) {
 		{name: "config upload", mutate: func(f *fakeInstances, _ *Request, _ *httptest.Server) {
 			f.uploadErr = errors.New("example upload failure")
 		}},
-		{name: "config script", mutate: func(f *fakeInstances, _ *Request, _ *httptest.Server) {
-			f.opsScriptErr = "fleet-plugin-config"
+		{name: "lan proxy", mutate: func(f *fakeInstances, req *Request, _ *httptest.Server) {
+			f.attachErr = errors.New("example proxy failure")
+			req.LANAccess = true
+			req.LANListenIP = "192.0.2.21"
+			req.LANPort = 18428
 		}},
 		{name: "unhealthy", mutate: func(_ *fakeInstances, _ *Request, srv *httptest.Server) {
 			srv.Close()
