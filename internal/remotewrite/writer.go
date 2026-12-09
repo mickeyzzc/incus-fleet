@@ -169,9 +169,11 @@ func (w *Writer) run(ctx context.Context) {
 		if len(pending) > 0 {
 			select {
 			case <-ctx.Done():
+				pending = w.drainQueue(pending)
 				_ = w.attempt(context.Background(), pending)
 				return
 			case <-w.stop:
+				pending = w.drainQueue(pending)
 				_ = w.attempt(context.Background(), pending)
 				return
 			case <-retry.C:
@@ -185,11 +187,11 @@ func (w *Writer) run(ctx context.Context) {
 
 		select {
 		case <-ctx.Done():
-			pending = append(pending, batch...)
+			pending = w.drainQueue(append(pending, batch...))
 			_ = w.attempt(context.Background(), pending)
 			return
 		case <-w.stop:
-			pending = append(pending, batch...)
+			pending = w.drainQueue(append(pending, batch...))
 			_ = w.attempt(context.Background(), pending)
 			return
 		case item := <-w.queue:
@@ -210,6 +212,20 @@ func (w *Writer) run(ctx context.Context) {
 				}
 			}
 			timer.Reset(time.Second)
+		}
+	}
+}
+
+// drainQueue moves items that were queued but not yet picked up by the
+// sender into pending, so a close or cancellation flushes them instead of
+// leaving them in the spool. It never blocks.
+func (w *Writer) drainQueue(pending []spoolEntry) []spoolEntry {
+	for {
+		select {
+		case item := <-w.queue:
+			pending = append(pending, item)
+		default:
+			return pending
 		}
 	}
 }
