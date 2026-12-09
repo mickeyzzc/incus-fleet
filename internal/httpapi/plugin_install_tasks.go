@@ -28,6 +28,9 @@ type pluginInstallTaskRequest struct {
 	Memory                 string            `json:"memory,omitempty"`
 	Disk                   string            `json:"disk,omitempty"`
 	Network                string            `json:"network,omitempty"`
+	LANAccess              bool              `json:"lan_access,omitempty"`
+	LANListenIP            string            `json:"lan_listen_ip,omitempty"`
+	LANPort                int               `json:"lan_port,omitempty"`
 	Values                 map[string]string `json:"values,omitempty"`
 	DataDiskGB             int               `json:"data_disk_gb,omitempty"`
 	Filesystem             string            `json:"filesystem,omitempty"`
@@ -77,11 +80,20 @@ func (a *API) submitInstallTask(w http.ResponseWriter, r *http.Request, req plug
 	if hasSession {
 		owner = session.Username
 	}
+	// The catalog entry carries the deployment image alias (for built-ins
+	// "vm-oci", "vmlogs-oci", …) while the manifest reference is a portable
+	// placeholder such as example.com/plugins/vmlogs:1.0.0. Prefer the catalog
+	// alias so the image step can find (or import) the real image.
+	image := manifest.Artifact.Image.Reference
+	if item, ok := a.findCatalogItem(manifest.ID); ok && strings.TrimSpace(item.Image) != "" {
+		image = item.Image
+	}
 	task, err := a.installer.Enqueue(r.Context(), plugininstall.Request{
 		PluginID: manifest.ID, Name: firstNonEmpty(req.Name, manifest.Name),
 		Manifest: *manifest, Cluster: req.Cluster, Member: req.Member, Instance: req.Instance,
 		ConnectOnly: req.ConnectOnly,
-		Image:       manifest.Artifact.Image.Reference, Network: req.Network,
+		Image:       image, Network: req.Network,
+		LANAccess: req.LANAccess, LANListenIP: req.LANListenIP, LANPort: req.LANPort,
 		CPU: req.CPU, Memory: req.Memory, Disk: req.Disk, Upstream: req.Upstream,
 		TemplateValues: req.Values, DataDiskGB: req.DataDiskGB,
 		Filesystem: req.Filesystem, MountPoint: req.MountPoint, StoragePool: req.StoragePool,

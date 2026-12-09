@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -52,6 +53,7 @@ type InstanceOps interface {
 	UploadFile(clusterName, name, filePath string, content []byte) error
 	CreateVolume(clusterName, pool string, req instances.VolumeRequest) error
 	DeleteVolume(clusterName, pool, name string) error
+	AttachDevice(ctx context.Context, clusterName, name string, req instances.DeviceRequest) (instances.Detail, error)
 }
 
 // ClusterLister chooses a placement for an install.
@@ -81,24 +83,29 @@ type TokenCreator interface {
 // Request is the durable install plan stored in HostTask.Plan. It contains no
 // secrets: the signing key and one-time token secret stay out of the database.
 type Request struct {
-	PluginID               string            `json:"id"`
-	Name                   string            `json:"name,omitempty"`
-	Manifest               plugin.Manifest   `json:"manifest"`
-	Cluster                string            `json:"cluster,omitempty"`
-	Member                 string            `json:"member,omitempty"`
-	Instance               string            `json:"instance,omitempty"`
-	ConnectOnly            bool              `json:"connect_only,omitempty"`
-	Image                  string            `json:"image,omitempty"`
-	Network                string            `json:"network,omitempty"`
-	CPU                    string            `json:"cpu,omitempty"`
-	Memory                 string            `json:"memory,omitempty"`
-	Disk                   string            `json:"disk,omitempty"`
-	Upstream               string            `json:"upstream,omitempty"`
-	TemplateValues         map[string]string `json:"templates,omitempty"`
-	DataDiskGB             int               `json:"data_disk_gb,omitempty"`
-	Filesystem             string            `json:"filesystem,omitempty"`
-	MountPoint             string            `json:"mount_point,omitempty"`
-	StoragePool            string            `json:"storage_pool,omitempty"`
+	PluginID       string            `json:"id"`
+	Name           string            `json:"name,omitempty"`
+	Manifest       plugin.Manifest   `json:"manifest"`
+	Cluster        string            `json:"cluster,omitempty"`
+	Member         string            `json:"member,omitempty"`
+	Instance       string            `json:"instance,omitempty"`
+	ConnectOnly    bool              `json:"connect_only,omitempty"`
+	Image          string            `json:"image,omitempty"`
+	Network        string            `json:"network,omitempty"`
+	CPU            string            `json:"cpu,omitempty"`
+	Memory         string            `json:"memory,omitempty"`
+	Disk           string            `json:"disk,omitempty"`
+	Upstream       string            `json:"upstream,omitempty"`
+	TemplateValues map[string]string `json:"templates,omitempty"`
+	DataDiskGB     int               `json:"data_disk_gb,omitempty"`
+	Filesystem     string            `json:"filesystem,omitempty"`
+	MountPoint     string            `json:"mount_point,omitempty"`
+	StoragePool    string            `json:"storage_pool,omitempty"`
+	// LANAccess asks the installer to expose the service on a host address so
+	// clients outside the Incus bridge (the 192.168.6x LAN) can reach it.
+	LANAccess              bool              `json:"lan_access,omitempty"`
+	LANListenIP            string            `json:"lan_listen_ip,omitempty"`
+	LANPort                int               `json:"lan_port,omitempty"`
 	Approvals              []string          `json:"approvals,omitempty"`
 	Defaults               map[string]string `json:"defaults,omitempty"`
 	HealthDelayMS          int               `json:"health_delay_ms,omitempty"`
@@ -265,6 +272,17 @@ func validateRequest(req Request, signingKey []byte) error {
 			return fmt.Errorf("%w: connect-only installs require an absolute http(s) upstream", ErrInvalidRequest)
 		}
 		req.Upstream = strings.TrimRight(strings.TrimSpace(req.Upstream), "/")
+	}
+	if req.LANAccess {
+		if req.ConnectOnly {
+			return fmt.Errorf("%w: LAN access requires a deployed instance", ErrInvalidRequest)
+		}
+		if net.ParseIP(strings.TrimSpace(req.LANListenIP)) == nil {
+			return fmt.Errorf("%w: LAN access needs a valid listen IP", ErrInvalidRequest)
+		}
+		if req.LANPort < 0 || req.LANPort > 65535 {
+			return fmt.Errorf("%w: LAN port must be between 1 and 65535", ErrInvalidRequest)
+		}
 	}
 	if req.ManifestSignature != "" && !plugin.VerifySignature([]byte(req.ManifestRaw()), req.ManifestSignature, signingKey) {
 		return fmt.Errorf("%w: manifest signature is invalid", ErrInvalidRequest)
@@ -659,6 +677,11 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 			})
 		}
 		cp.Upstream = upstream
+		if req.LANAccess {
+			if err := i.ensureLANProxy(ctx, req, cp); err != nil {
+				return err
+			}
+		}
 	case 8: // activate approved wiring
 		if i.cfg.Registry == nil {
 			return errors.New("plugin registry is not configured")
@@ -688,7 +711,8 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 			ID: req.PluginID, Name: firstNonEmpty(req.Name, req.Manifest.Name),
 			Version: req.Manifest.Version, Upstream: cp.Upstream,
 			UIPath: "/plugin/" + req.PluginID, Role: "viewer",
-			Cluster: cp.Cluster, Instance: cp.Instance, Enabled: true,
+			Cluster: cp.Cluster, Instance: cp.Instance, ExternalURL: req.externalURL(),
+			Enabled: true,
 		}
 		if i.cfg.Auth != nil {
 			// Bind the token to the task owner's user; API-driven installs run
@@ -923,4 +947,70 @@ func boolPtr(value bool) *bool { return &value }
 func planHash(plan []byte) string {
 	sum := sha256.Sum256(plan)
 	return fmt.Sprintf("%x", sum[:])
+}
+
+// pluginUpstreamPort is the port the service listens on inside its instance.
+func pluginUpstreamPort(m plugin.Manifest) int {
+	if m.Capabilities.ProxyUI.UpstreamPort > 0 {
+		return m.Capabilities.ProxyUI.UpstreamPort
+	}
+
+	return m.Capabilities.ProxyAPI.UpstreamPort
+}
+
+// externalURL is the LAN address recorded with a published plugin. Empty when
+// the operator did not ask for LAN access.
+func (r Request) externalURL() string {
+	if !r.LANAccess {
+		return ""
+	}
+	port := r.LANPort
+	if port == 0 {
+		port = pluginUpstreamPort(r.Manifest)
+	}
+	if strings.TrimSpace(r.LANListenIP) == "" || port == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf("http://%s:%d", strings.TrimSpace(r.LANListenIP), port)
+}
+
+// ensureLANProxy attaches a host-side proxy device so LAN clients reach the
+// service directly. The connect target is resolved inside the instance's
+// network namespace, hence loopback. It is idempotent: a resumed task reuses an
+// already-correct device instead of failing on a duplicate name.
+func (i *Installer) ensureLANProxy(ctx context.Context, req *Request, cp *checkpoint) error {
+	if i.cfg.Instances == nil {
+		return errors.New("instance service is not configured")
+	}
+	ip := strings.TrimSpace(req.LANListenIP)
+	if ip == "" {
+		return fmt.Errorf("%w: LAN listen address is required", ErrInvalidRequest)
+	}
+	port := req.LANPort
+	if port == 0 {
+		port = pluginUpstreamPort(req.Manifest)
+	}
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("%w: LAN port %d is invalid", ErrInvalidRequest, port)
+	}
+	target := pluginUpstreamPort(req.Manifest)
+	if target < 1 {
+		return fmt.Errorf("%w: plugin manifest declares no upstream port", ErrInvalidRequest)
+	}
+	listen := fmt.Sprintf("tcp:%s:%d", ip, port)
+	connect := fmt.Sprintf("tcp:127.0.0.1:%d", target)
+	if detail, err := i.cfg.Instances.Get(cp.Cluster, cp.Instance); err == nil {
+		if device, ok := detail.Devices["lan-access"]; ok &&
+			device["listen"] == listen && device["connect"] == connect {
+			return nil
+		}
+	}
+	if _, err := i.cfg.Instances.AttachDevice(ctx, cp.Cluster, cp.Instance, instances.DeviceRequest{
+		Name: "lan-access", Type: "proxy", Listen: listen, Connect: connect,
+	}); err != nil {
+		return fmt.Errorf("attach LAN proxy %s: %w", listen, err)
+	}
+
+	return nil
 }

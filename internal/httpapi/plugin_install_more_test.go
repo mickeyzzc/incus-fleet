@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ import (
 )
 
 func TestSubmitInstallTaskErrorBranches(t *testing.T) {
-	f, _, _, _ := newPluginFixture(t, config.PluginEventsConfig{})
+	f, _, st, _ := newPluginFixture(t, config.PluginEventsConfig{})
 	cookie := f.login(t)
 	rec := f.request(t, http.MethodPost, "/api/v1/plugin-installs", `{"id":""}`, cookie, "")
 	if rec.Code != http.StatusBadRequest {
@@ -24,6 +25,19 @@ func TestSubmitInstallTaskErrorBranches(t *testing.T) {
 	rec = f.request(t, http.MethodPost, "/api/v1/plugin-installs", `{"id":"vm"}`, cookie, "")
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("first submit = %d body=%s", rec.Code, rec.Body.String())
+	}
+	// The plan must carry the catalog image alias, not the manifest placeholder:
+	// the image step can only resolve/import an alias that exists on a cluster.
+	tasks, err := st.ListHostTasks(context.Background(), "", "", 0)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("tasks = %v err = %v", tasks, err)
+	}
+	var plan plugininstall.Request
+	if err := json.Unmarshal([]byte(tasks[0].Plan), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Image != "vm-oci" {
+		t.Fatalf("plan image = %q, want vm-oci", plan.Image)
 	}
 	rec = f.request(t, http.MethodPost, "/api/v1/plugin-installs", `{"id":"vm"}`, cookie, "")
 	if rec.Code != http.StatusConflict {

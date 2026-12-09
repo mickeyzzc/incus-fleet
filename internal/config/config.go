@@ -93,6 +93,11 @@ type PluginEntry struct {
 	Role string `yaml:"role"`
 	// UI declares the navigation entry for the plugin.
 	UI PluginUIManifest `yaml:"ui"`
+	// Runtime descriptor fields for web-installed plugins. They are never
+	// read from or written to YAML.
+	Cluster     string `yaml:"-"`
+	Instance    string `yaml:"-"`
+	ExternalURL string `yaml:"-"`
 }
 
 // PluginUIManifest describes how the plugin appears in the fleet UI.

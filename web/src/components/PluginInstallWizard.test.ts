@@ -36,13 +36,17 @@ function catalog(overrides: Partial<PluginCatalogEntry> = {}): PluginCatalogEntr
   }]
 }
 
-async function render(entries = catalog(), selectedId = 'vm') {
+async function render(
+  entries = catalog(),
+  selectedId = 'vm',
+  clusters: Array<Record<string, unknown>> = [{ name: 'c1', display_name: 'c1', online: true }],
+) {
   const wrapper = mount(PluginInstallWizard, {
     props: {
       visible: true,
       catalog: entries,
       selectedId,
-      clusters: [{ name: 'c1', display_name: 'c1', online: true } as never],
+      clusters: clusters as never,
       loading: false,
     },
     global: { plugins: [ElementPlus], stubs: { ElDialog: DialogStub } },
@@ -139,6 +143,40 @@ describe('PluginInstallWizard', () => {
 
     const request = wrapper.emitted('submit')?.[0]?.[0] as Record<string, unknown>
     expect(request).toEqual({ id: 'vm', upstream: 'http://vm.example:8428' })
+  })
+
+  it('resets entry-specific defaults when another plugin is chosen', async () => {
+    const entries = [
+      ...catalog(),
+      ...catalog({ id: 'vmlogs', name: 'VictoriaLogs', default_memory: '2GiB', port: 9428 }),
+    ]
+    const wrapper = await render(entries)
+    const pluginSelect = wrapper.findAllComponents({ name: 'ElSelect' })[0]
+    pluginSelect!.vm.$emit('update:modelValue', 'vmlogs')
+    await wrapper.vm.$nextTick()
+
+    const firstNameInput = wrapper.find('.wizard-panel input').element as HTMLInputElement
+    expect(firstNameInput.value).toBe('fleet-vmlogs')
+  })
+
+  it('adds LAN exposure fields when sharing is enabled', async () => {
+    const wrapper = await render(
+      catalog({ port: 9428 }),
+      'vm',
+      [{ name: 'c1', display_name: 'c1', online: true, endpoint: 'https://192.0.2.21:8443' }],
+    )
+    await button(wrapper, 'Next').trigger('click')
+    await wrapper.find('.wizard-lan input[type="checkbox"]').setValue(true)
+    await button(wrapper, 'Next').trigger('click')
+    await wrapper.find('.wizard-accept input').setValue(true)
+    await button(wrapper, 'Install').trigger('click')
+
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({
+      id: 'vm',
+      lan_access: true,
+      lan_listen_ip: '192.0.2.21',
+      lan_port: 9428,
+    })
   })
 
   it('emits close from the cancel action', async () => {

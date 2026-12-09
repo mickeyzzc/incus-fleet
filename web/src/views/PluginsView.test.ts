@@ -8,6 +8,7 @@ import { api } from '@/api'
 import type { PluginEntry } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { pluginStatus } from '@/stores/plugins'
+import PluginInstallWizard from '@/components/PluginInstallWizard.vue'
 import PluginsView from './PluginsView.vue'
 
 const Blank = { template: '<div />' }
@@ -147,6 +148,28 @@ describe('PluginsView information architecture', () => {
     expect(card.text()).toContain('3 permissions')
     expect(card.text()).toContain('Official')
     expect(card.findAll('.el-button--primary')).toHaveLength(0)
+  })
+
+  it('marks installed catalog entries and opens their detail page', async () => {
+    vi.mocked(api.listPlugins).mockResolvedValue({ plugins: [plugin()], enabled: true })
+    const { wrapper, router } = await mountView()
+    await openCatalog(wrapper)
+
+    const card = wrapper.find('.catalog-card')
+    expect(card.text()).toContain('Installed')
+    expect(wrapper.findComponent(PluginInstallWizard).exists()).toBe(false)
+    await card.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/plugins/vm')
+  })
+
+  it('opens the install wizard for a catalog entry that is not installed', async () => {
+    vi.mocked(api.listPlugins).mockResolvedValue({ plugins: [], enabled: true })
+    const { wrapper } = await mountView()
+    await openCatalog(wrapper)
+    await wrapper.find('.catalog-card').trigger('click')
+
+    expect(wrapper.findComponent(PluginInstallWizard).exists()).toBe(true)
   })
 
   it('opens the detail page from the installed table, never from the sidebar', async () => {

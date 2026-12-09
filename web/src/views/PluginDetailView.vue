@@ -196,6 +196,13 @@ function statusText(value: string): string {
                 </router-link>
                 <span v-else>—</span>
               </dd>
+              <dt>{{ t('plugins.detail.externalURL') }}</dt>
+              <dd>
+                <a v-if="entry.external_url" :href="entry.external_url" target="_blank" rel="noreferrer">
+                  {{ entry.external_url }}
+                </a>
+                <span v-else>—</span>
+              </dd>
             </dl>
 
             <h4>{{ t('plugins.detail.healthHistory') }}</h4>

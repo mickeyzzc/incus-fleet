@@ -979,6 +979,8 @@ export interface PluginEntry {
   version: string
   enabled: boolean
   upstream?: string
+  /** Address the service is shared on outside the Incus bridge, if any. */
+  external_url?: string
   role: string
   kind: string
   health_path?: string
@@ -1079,6 +1081,10 @@ export interface PluginInstallRequest {
   disk?: string
   network?: string
   upstream?: string
+  /** Optional LAN exposure: a host-side proxy bound to an address. */
+  lan_access?: boolean
+  lan_listen_ip?: string
+  lan_port?: number
   /** Advanced data-disk settings collected by the install wizard. */
   filesystem?: string
   mount_point?: string

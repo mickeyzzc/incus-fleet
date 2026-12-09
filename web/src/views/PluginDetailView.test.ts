@@ -43,13 +43,13 @@ function plugin(overrides: Partial<PluginEntry> = {}): PluginEntry {
   }
 }
 
-async function render(id = 'vm', entry = plugin(), failLoad = false) {
+async function render(id = 'vm', entry = plugin(), failLoad = false, role = 'admin') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuthStore()
   auth.authenticated = true
   auth.initialized = true
-  auth.role = 'admin'
+  auth.role = role
 
   const router = createRouter({
     history: createMemoryHistory(),
@@ -175,9 +175,7 @@ describe('PluginDetailView', () => {
   })
 
   it('shows the permission-denied state for viewers', async () => {
-    const { wrapper } = await render()
-    const auth = useAuthStore()
-    auth.role = 'viewer'
+    const { wrapper } = await render('vm', plugin(), false, 'viewer')
     await flushPromises()
     expect(wrapper.text()).toContain('do not have permission')
   })

@@ -55,6 +55,19 @@ function openDetail(id: string): void {
   void router.push({ name: 'plugin-detail', params: { id } })
 }
 
+function isInstalled(id: string): boolean {
+  return plugins.installed.some((entry) => entry.id === id)
+}
+
+/** Installed entries open their detail page; only new ones start the wizard. */
+function openCatalogEntry(id: string): void {
+  if (isInstalled(id)) {
+    openDetail(id)
+    return
+  }
+  openWizard(id)
+}
+
 const blockState = computed(() => pageState())
 const stateBlock = computed<'loading' | 'error' | 'empty' | 'forbidden'>(() => {
   const value = pageState()
@@ -159,11 +172,15 @@ useVisiblePolling(() => plugins.refreshTask(), 3000)
         v-for="entry in plugins.catalog"
         :key="entry.id"
         class="catalog-card"
-        @click="openWizard(entry.id)"
+        :class="{ 'is-installed': isInstalled(entry.id) }"
+        @click="openCatalogEntry(entry.id)"
       >
         <header>
           <h3>{{ entry.name }}</h3>
           <span class="tier-chip">{{ t(entry.tier === 'community' ? 'plugins.tierCommunity' : 'plugins.tierOfficial') }}</span>
+          <span v-if="isInstalled(entry.id)" class="tier-chip installed-chip">
+            {{ t('plugins.installedBadge') }}
+          </span>
         </header>
         <p class="card-value">{{ entry.value || entry.description }}</p>
         <p class="muted">{{ t('plugins.cardPublisher', { name: entry.publisher || t('plugins.tierCommunity') }) }}</p>
@@ -215,6 +232,8 @@ useVisiblePolling(() => plugins.refreshTask(), 3000)
 .catalog-card header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .catalog-card h3 { margin: 0; font-size: 14px; }
 .tier-chip { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--el-fill-color-light); color: var(--el-text-color-secondary); }
+.installed-chip { background: var(--el-color-success-light-9); color: var(--el-color-success); }
+.catalog-card.is-installed { border-style: dashed; }
 .card-value { margin: 0; font-size: 13px; color: var(--el-text-color-secondary); }
 .catalog-card footer { margin-top: auto; }
 </style>
