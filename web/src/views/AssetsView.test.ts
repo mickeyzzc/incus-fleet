@@ -63,15 +63,14 @@ describe('AssetsView', () => {
 
     await wrapper.findAll('button').find((b) => b.text() === 'Add key')!.trigger('click')
     const dialog = wrapper.findAllComponents({ name: 'ElDialog' }).find((d) => d.props('title') === 'Add key')!
-    await dialog.findAll('input')[0]!.setValue('ci')
     await dialog.find('textarea').setValue('ssh-ed25519 BBB ci@host')
+    await flushPromises()
     await dialog.findAll('button').at(-1)!.trigger('click')
     await flushPromises()
 
     expect(api.createKey).toHaveBeenCalledWith({
-      name: 'ci',
+      name: 'ci@host',
       public_key: 'ssh-ed25519 BBB ci@host',
-      comment: '',
     })
     expect(ElMessage.success).toHaveBeenCalled()
   })
@@ -159,8 +158,8 @@ describe('AssetsView', () => {
 
     await wrapper.findAll('button').find((b) => b.text() === 'Add key')!.trigger('click')
     const dialog = wrapper.findAllComponents({ name: 'ElDialog' }).find((d) => d.props('title') === 'Add key')!
-    await dialog.findAll('input')[0]!.setValue('dup')
     await dialog.find('textarea').setValue('ssh-ed25519 CCC dup')
+    await flushPromises()
     await dialog.findAll('button').at(-1)!.trigger('click')
     await flushPromises()
 
