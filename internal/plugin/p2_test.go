@@ -359,6 +359,14 @@ func TestRenderTemplatesAndConfigInjection(t *testing.T) {
 		strings.Index(script, "bind=") > strings.Index(script, "debug=") {
 		t.Fatalf("config script = %q", script)
 	}
+	env := ConfigEnv(values)
+	if !strings.Contains(env, "port='9000'") || !strings.Contains(env, "retention='30d'") ||
+		strings.Index(env, "bind=") > strings.Index(env, "debug=") {
+		t.Fatalf("config env = %q", env)
+	}
+	if quoted := ConfigEnv(map[string]string{"path": "a'b"}); !strings.Contains(quoted, "'\\''") {
+		t.Fatalf("config env quoting = %q", quoted)
+	}
 
 	for _, tc := range []struct{ key, value string }{
 		{"retention", "1y"}, {"port", "70000"}, {"port", "abc"}, {"debug", "maybe"}, {"unknown", "x"},
