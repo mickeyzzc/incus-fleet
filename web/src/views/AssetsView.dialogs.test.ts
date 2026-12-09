@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/api'
@@ -78,6 +78,57 @@ describe('AssetsView dialogs', () => {
     await flushPromises()
 
     expect(api.createKey).not.toHaveBeenCalled()
+  })
+
+  it('removes a detected row before saving', async () => {
+    vi.mocked(api.createKey).mockResolvedValue(keyFixture)
+    const wrapper = await mountView()
+
+    const add = wrapper.findAll('button').find((b) => b.text().includes('Add key'))
+    await add!.trigger('click')
+    await flushPromises()
+
+    await wrapper
+      .find('.el-dialog textarea')
+      .setValue('ssh-ed25519 AAAAMINI mini\nssh-rsa AAAAPC pc')
+    await flushPromises()
+
+    const remove = wrapper.findAll('.batch-key-row button')
+    await remove[1]!.trigger('click')
+    await flushPromises()
+
+    const save = wrapper.findAll('.el-dialog button').find((b) => b.text().includes('Save'))
+    await save!.trigger('click')
+    await flushPromises()
+
+    expect(api.createKey).toHaveBeenCalledTimes(1)
+    expect(api.createKey).toHaveBeenCalledWith({
+      name: 'mini',
+      public_key: 'ssh-ed25519 AAAAMINI mini',
+    })
+  })
+
+  it('keeps the dialog open and reports keys that fail to save', async () => {
+    vi.mocked(api.createKey)
+      .mockResolvedValueOnce(keyFixture)
+      .mockRejectedValueOnce(new Error('duplicate name'))
+    const wrapper = await mountView()
+
+    const add = wrapper.findAll('button').find((b) => b.text().includes('Add key'))
+    await add!.trigger('click')
+    await flushPromises()
+
+    await wrapper
+      .find('.el-dialog textarea')
+      .setValue('ssh-ed25519 AAAAMINI mini\nssh-rsa AAAAPC pc')
+    await flushPromises()
+
+    const save = wrapper.findAll('.el-dialog button').find((b) => b.text().includes('Save'))
+    await save!.trigger('click')
+    await flushPromises()
+
+    expect(ElMessage.error).toHaveBeenCalled()
+    expect(wrapper.find('.el-dialog textarea').exists()).toBe(true)
   })
 
   it('opens the script dialog', async () => {
