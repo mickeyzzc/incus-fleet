@@ -117,6 +117,10 @@ type pluginInstallRequest struct {
 	Disk     string `json:"disk,omitempty"`
 	Network  string `json:"network,omitempty"`
 	Upstream string `json:"upstream,omitempty"`
+	// LAN access binds the service to an address on the operator's LAN.
+	LANAccess   bool   `json:"lan_access,omitempty"`
+	LANListenIP string `json:"lan_listen_ip,omitempty"`
+	LANPort     int    `json:"lan_port,omitempty"`
 }
 
 type pluginToggleRequest struct {
@@ -356,6 +360,7 @@ func (a *API) installPluginAsTask(w http.ResponseWriter, r *http.Request, req pl
 		Instance: req.Name, ConnectOnly: connectOnly,
 		CPU: req.CPU, Memory: req.Memory, Disk: req.Disk,
 		Network: req.Network, Upstream: req.Upstream,
+		LANAccess: req.LANAccess, LANListenIP: req.LANListenIP, LANPort: req.LANPort,
 	})
 }
 
@@ -695,10 +700,13 @@ func installedEntry(p *store.InstalledPlugin) config.PluginEntry {
 	uiPath := "/plugin/" + p.ID
 
 	return config.PluginEntry{
-		ID:       p.ID,
-		Enabled:  p.Enabled,
-		Upstream: p.Upstream,
-		Role:     p.Role,
+		ID:          p.ID,
+		Enabled:     p.Enabled,
+		Upstream:    p.Upstream,
+		Role:        p.Role,
+		Cluster:     p.Cluster,
+		Instance:    p.Instance,
+		ExternalURL: p.ExternalURL,
 		UI: config.PluginUIManifest{
 			Path:         uiPath,
 			TitleKey:     p.Name,

@@ -13,15 +13,18 @@ import (
 
 // pluginView is the descriptor the plugin manager UI and router consume.
 type pluginView struct {
-	ID         string       `json:"id"`
-	Name       string       `json:"name"`
-	Version    string       `json:"version"`
-	Enabled    bool         `json:"enabled"`
-	Upstream   string       `json:"upstream,omitempty"`
-	Role       string       `json:"role"`
-	UI         pluginUIView `json:"ui"`
-	HealthPath string       `json:"health_path,omitempty"`
-	Kind       string       `json:"kind"`
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Version     string       `json:"version"`
+	Enabled     bool         `json:"enabled"`
+	Upstream    string       `json:"upstream,omitempty"`
+	ExternalURL string       `json:"external_url,omitempty"`
+	Cluster     string       `json:"cluster,omitempty"`
+	Instance    string       `json:"instance,omitempty"`
+	Role        string       `json:"role"`
+	UI          pluginUIView `json:"ui"`
+	HealthPath  string       `json:"health_path,omitempty"`
+	Kind        string       `json:"kind"`
 	// The detail view's tabs are populated only by GET /plugins/{id}; the
 	// list endpoint stays cheap by omitting them.
 	Config        map[string]string  `json:"config,omitempty"`
@@ -212,12 +215,15 @@ func (a *API) registryPluginEntries(existing []config.PluginEntry) []config.Plug
 
 func toPluginView(entry config.PluginEntry) pluginView {
 	return pluginView{
-		ID:       entry.ID,
-		Name:     displayName(entry),
-		Version:  "",
-		Enabled:  entry.Enabled,
-		Upstream: entry.Upstream,
-		Role:     entry.Role,
+		ID:          entry.ID,
+		Name:        displayName(entry),
+		Version:     "",
+		Enabled:     entry.Enabled,
+		Upstream:    entry.Upstream,
+		ExternalURL: entry.ExternalURL,
+		Cluster:     entry.Cluster,
+		Instance:    entry.Instance,
+		Role:        entry.Role,
 		UI: pluginUIView{
 			Path:         entry.UI.Path,
 			Icon:         entry.UI.Icon,

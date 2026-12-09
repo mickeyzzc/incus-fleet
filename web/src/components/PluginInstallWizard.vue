@@ -35,11 +35,35 @@ const form = reactive({
   filesystem: 'ext4',
   mountPoint: '/data',
   upstream: '',
+  lanEnabled: false,
+  lanIp: '',
+  lanPort: '',
 })
 
 const selected = computed(() => props.catalog.find((entry) => entry.id === chosenId.value))
 const deploysInstance = computed(() => Boolean(selected.value?.image))
 const members = computed(() => props.clusters.find((item) => item.name === form.cluster)?.members ?? [])
+/** Host addresses already known for the chosen cluster (its Incus endpoint). */
+const lanIpOptions = computed(() => {
+  const endpoint = props.clusters.find((item) => item.name === form.cluster)?.endpoint ?? ''
+  try {
+    const host = new URL(endpoint).hostname
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ? [host] : []
+  } catch {
+    return []
+  }
+})
+const lanPreview = computed(() => {
+  const port = form.lanPort.trim() || String(selected.value?.port ?? '')
+  return form.lanIp.trim() && port ? `http://${form.lanIp.trim()}:${port}` : ''
+})
+const lanValid = computed(() => {
+  if (!form.lanEnabled) return true
+  const port = Number(form.lanPort)
+  return form.lanIp.trim() !== '' && Number.isInteger(port) && port > 0 && port <= 65535
+})
+const networkOptions = computed(() =>
+  props.clusters.find((item) => item.name === form.cluster)?.networks ?? [])
 const canAdvance = computed(() => {
   if (step.value !== 0) {
     return true
@@ -50,21 +74,31 @@ const canAdvance = computed(() => {
   return deploysInstance.value ? Boolean(form.cluster) : Boolean(form.upstream.trim())
 })
 
-function reset(): void {
-  chosenId.value = props.selectedId || props.catalog[0]?.id || ''
-  const entry = props.catalog.find((item) => item.id === chosenId.value)
-  step.value = 0
-  accepted.value = false
-  advancedOpen.value = false
-  form.cluster = props.clusters.find((item) => item.online)?.name ?? props.clusters[0]?.name ?? ''
-  form.member = ''
+/** Resource defaults belong to one catalog entry; switching resets them. */
+function applyEntryDefaults(entry?: PluginCatalogEntry): void {
   form.name = entry ? `fleet-${entry.id}` : ''
   form.cpu = entry?.default_cpu ?? '2'
   form.memory = entry?.default_memory ?? '2GiB'
   form.disk = entry?.default_disk ?? '20GiB'
   form.network = entry?.default_network ?? 'incusbr0'
-  form.upstream = ''
+  form.lanPort = entry?.port ? String(entry.port) : ''
+  form.lanIp = lanIpOptions.value[0] ?? ''
 }
+
+function reset(): void {
+  chosenId.value = props.selectedId || props.catalog[0]?.id || ''
+  step.value = 0
+  accepted.value = false
+  advancedOpen.value = false
+  form.cluster = props.clusters.find((item) => item.online)?.name ?? props.clusters[0]?.name ?? ''
+  form.member = ''
+  form.upstream = ''
+  form.lanEnabled = false
+  applyEntryDefaults(props.catalog.find((item) => item.id === chosenId.value))
+}
+
+watch(chosenId, (id) => applyEntryDefaults(props.catalog.find((entry) => entry.id === id)))
+watch(() => form.cluster, () => { form.lanIp = lanIpOptions.value[0] ?? '' })
 
 watch(() => props.visible, (visible) => {
   if (visible) {
@@ -85,11 +119,11 @@ function back(): void {
 }
 
 function confirm(): void {
-  if (!accepted.value || !selected.value) {
+  if (!accepted.value || !selected.value || !lanValid.value) {
     return
   }
   if (deploysInstance.value) {
-    emit('submit', {
+    const request: PluginInstallRequest = {
       id: selected.value.id,
       cluster: form.cluster,
       member: form.member || undefined,
@@ -100,7 +134,14 @@ function confirm(): void {
       network: form.network,
       filesystem: form.filesystem.trim() || undefined,
       mount_point: form.mountPoint.trim() || undefined,
-    })
+    }
+    if (form.lanEnabled && form.lanIp.trim()) {
+      request.lan_access = true
+      request.lan_listen_ip = form.lanIp.trim()
+      const port = Number(form.lanPort)
+      if (Number.isInteger(port) && port > 0) request.lan_port = port
+    }
+    emit('submit', request)
     return
   }
   emit('submit', { id: selected.value.id, upstream: form.upstream.trim() })
@@ -185,8 +226,33 @@ function confirm(): void {
           <el-input v-model="form.disk" />
         </el-form-item>
         <el-form-item :label="t('plugins.wizard.network')">
-          <el-input v-model="form.network" />
+          <el-select v-model="form.network" filterable allow-create default-first-option style="width: 100%">
+            <el-option v-for="network in networkOptions" :key="network" :label="network" :value="network" />
+          </el-select>
         </el-form-item>
+      </div>
+      <div class="wizard-lan">
+        <el-checkbox v-model="form.lanEnabled">{{ t('plugins.wizard.lanAccess') }}</el-checkbox>
+        <template v-if="form.lanEnabled">
+          <div class="wizard-grid">
+            <el-form-item :label="t('plugins.wizard.lanIp')">
+              <el-select
+                v-model="form.lanIp"
+                filterable
+                allow-create
+                default-first-option
+                style="width: 100%"
+              >
+                <el-option v-for="ip in lanIpOptions" :key="ip" :label="ip" :value="ip" />
+              </el-select>
+            </el-form-item>
+            <el-form-item :label="t('plugins.wizard.lanPort')">
+              <el-input v-model="form.lanPort" />
+            </el-form-item>
+          </div>
+          <p v-if="lanPreview" class="muted">{{ t('plugins.wizard.lanHint', { url: lanPreview }) }}</p>
+          <p v-if="!lanValid" class="lan-error">{{ t('plugins.wizard.lanInvalid') }}</p>
+        </template>
       </div>
       <details class="wizard-advanced">
         <summary @click.prevent="advancedOpen = !advancedOpen">{{ t('plugins.wizard.advanced') }}</summary>
@@ -233,7 +299,7 @@ function confirm(): void {
         v-else
         type="primary"
         :loading="loading"
-        :disabled="!accepted"
+        :disabled="!accepted || !lanValid"
         @click="confirm"
       >
         {{ t('plugins.wizard.install') }}
@@ -247,6 +313,8 @@ function confirm(): void {
 .wizard-panel { min-height: 220px; }
 .wizard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
 .wizard-upstream { width: 100%; }
+.wizard-lan { border-top: 1px solid var(--el-border-color-lighter); padding-top: 12px; margin-bottom: 12px; }
+.lan-error { margin: 0; color: var(--el-color-danger); font-size: 12px; }
 .wizard-advanced { border-top: 1px solid var(--el-border-color-lighter); padding-top: 12px; }
 .wizard-advanced summary { cursor: pointer; font-size: 13px; color: var(--el-text-color-secondary); }
 .wizard-effects-title { margin: 0 0 4px; font-size: 14px; }

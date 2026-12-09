@@ -173,6 +173,14 @@ var schemaMigrations = []schemaMigration{
 			pluginHealthSchema,
 		},
 	},
+	{
+		// A plugin shared on the LAN keeps the address it was published on so
+		// the UI can show it after a restart.
+		version: 17,
+		addColumns: []addColumn{
+			{table: "installed_plugins", column: "external_url", definition: `TEXT NOT NULL DEFAULT ''`},
+		},
+	},
 }
 
 const pluginConfigSchema = `

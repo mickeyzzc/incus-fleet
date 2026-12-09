@@ -59,6 +59,17 @@ function dotClass(state: InstallStepState): string {
 
     <el-progress :percentage="percent" :status="task.state === 'failed' ? 'exception' : undefined" />
 
+    <details v-if="task.events?.length" class="task-events">
+      <summary>{{ t('plugins.task.events', { count: task.events.length }) }}</summary>
+      <ol>
+        <li v-for="(event, index) in task.events" :key="event.id || index">
+          <span class="muted">{{ event.at }}</span>
+          <span class="event-state">{{ event.state }}</span>
+          <span>{{ event.message }}</span>
+        </li>
+      </ol>
+    </details>
+
     <p v-if="task.pollError" class="muted task-warning" role="status">
       {{ t('plugins.task.pollFailed', { error: task.pollError }) }}
     </p>
@@ -105,4 +116,9 @@ function dotClass(state: InstallStepState): string {
 .task-recovery p { margin: 0; font-size: 13px; }
 .task-meta { margin: 2px 0 0; font-size: 12px; }
 .task-warning { margin: 8px 0 0; color: var(--el-color-warning); }
+.task-events { margin-top: 10px; font-size: 12px; }
+.task-events summary { cursor: pointer; color: var(--el-text-color-secondary); }
+.task-events ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; max-height: 220px; overflow: auto; }
+.task-events li { display: flex; flex-wrap: wrap; gap: 6px; }
+.event-state { font-weight: 600; }
 </style>

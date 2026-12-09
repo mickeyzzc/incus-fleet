@@ -11,7 +11,8 @@
 
 ## 前置条件：导入官方 OCI 镜像
 
-`vm` / `vmlogs` 使用官方 OCI 镜像，需先在集群中导入一次：
+`vm` / `vmlogs` 使用官方 OCI 镜像，需先在集群中导入一次（整个 Fleet 导一份即可：
+安装时会从有该镜像的集群复制到目标集群）：
 
 ```bash
 incus remote add quay https://quay.io --protocol=oci --public
@@ -25,11 +26,13 @@ incus image copy quay:victoriametrics/victoria-logs:latest local: --alias vmlogs
 ## 安装时发生了什么
 
 1. 选择集群；节点留空时按“内存/存储压力取较大值，最小者胜出”的轻量调度算法自动选择；
-2. 用清单默认值创建容器：`2 vCPU / 2GiB / 20GiB`，网卡 `incusbr0`；
-3. 等待实例拿到 IPv4；
-4. 官方 OCI 镜像自带入口，VictoriaMetrics / VictoriaLogs 自动在 8428 / 9428 启动；
-5. 生成上游地址 `http://<实例IP>:8428`（日志为 `:9428`），签发插件作用域令牌；
-6. 侧边栏出现插件菜单，指标查询自动改走该实例。
+2. 在目标集群解析目录镜像别名（`vm-oci` / `vmlogs-oci`），缺失时从其它
+   Fleet 集群复制；
+3. 用清单默认值创建容器：`2 vCPU / 2GiB / 20GiB`，网卡 `incusbr0`；
+4. 等待实例拿到 IPv4；
+5. 官方 OCI 镜像自带入口，VictoriaMetrics / VictoriaLogs 自动在 8428 / 9428 启动；
+6. 生成上游地址 `http://<实例IP>:8428`（日志为 `:9428`），签发插件作用域令牌；
+7. 侧边栏出现插件菜单，指标查询自动改走该实例。
 
 任何一步失败都会删除实例并撤销令牌，不会留下半成品。
 
@@ -55,6 +58,10 @@ incus image copy quay:victoriametrics/victoria-logs:latest local: --alias vmlogs
 
 2. 点击「一键安装」。对话框会预填资源、网卡与实例名；可以直接改，也可以全部保留默认值
    （节点选“自动”）。
+
+   如需让 Incus 网桥之外的设备共用该服务，勾选「在局域网共用」，选择宿主地址
+   （会预填集群端点的 192.168.6x 地址）和端口。Fleet 会在该宿主上添加代理设备，安装
+   完成后插件概览页会显示 `http://<地址>:<端口>`。
 
 3. 安装完成后在「已安装」页看到状态，侧边栏出现对应菜单。点击菜单仍在 Fleet 内，
    插件页面嵌在同源 iframe 中。

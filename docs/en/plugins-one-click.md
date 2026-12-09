@@ -12,7 +12,8 @@ than only registering an existing upstream. Third-party manifests are covered by
 
 ## Prerequisite: import the official OCI images
 
-Import each image once per cluster:
+Import each image once per fleet (one cluster is enough; the installer copies
+a missing alias from another online cluster):
 
 ```bash
 incus remote add quay https://quay.io --protocol=oci --public
@@ -27,12 +28,14 @@ volume for production retention.
 
 1. Pick a cluster; an empty member means the lightweight scheduler chooses the online
    member with the lowest `max(memory ratio, storage ratio)`.
-2. Create a container with the manifest defaults: `2 vCPU / 2GiB / 20GiB`, NIC
+2. Resolve the catalog image alias (`vm-oci` / `vmlogs-oci`) on the target
+   cluster, copying it from another fleet cluster when it is missing there.
+3. Create a container with the manifest defaults: `2 vCPU / 2GiB / 20GiB`, NIC
    `incusbr0`.
-3. Wait for an IPv4 address.
-4. The OCI entrypoint starts VictoriaMetrics (8428) or VictoriaLogs (9428) automatically.
-5. Record `http://<ip>:8428` as the upstream and issue a plugin-scoped token.
-6. Add the sidebar entry; fleet's metrics query proxy switches to the new service.
+4. Wait for an IPv4 address.
+5. The OCI entrypoint starts VictoriaMetrics (8428) or VictoriaLogs (9428) automatically.
+6. Record `http://<ip>:8428` as the upstream and issue a plugin-scoped token.
+7. Add the sidebar entry; fleet's metrics query proxy switches to the new service.
 
 Any failed step deletes the freshly created instance and revokes the token.
 
@@ -60,6 +63,11 @@ only carries capacity and usage totals Fleet can read directly.
 
 2. Click **One-click install**. The dialog pre-fills resources, NIC and instance
    name; keep the defaults or adjust them. Leave the member as **Auto** to schedule.
+
+   To share the service outside the Incus bridge, enable **Share on the LAN** and
+   pick a host address (the cluster endpoint's 192.168.6x address is offered) plus
+   a port. Fleet adds a proxy device on that host, and the resulting
+   `http://<address>:<port>` is shown on the plugin's overview page afterwards.
 
 3. After install, the Installed tab shows the status and the sidebar gains a menu
    entry. The plugin UI is framed inside the Fleet shell.

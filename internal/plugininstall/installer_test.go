@@ -30,6 +30,7 @@ type fakeInstances struct {
 	uploads      int
 	ip           string
 	scriptCalls  []string
+	attached     []instances.DeviceRequest
 }
 
 func (f *fakeInstances) Create(_ context.Context, _ string, _ instances.CreateRequest) (instances.Detail, error) {
@@ -67,6 +68,11 @@ func (f *fakeInstances) CreateVolume(_, _ string, _ instances.VolumeRequest) err
 func (f *fakeInstances) DeleteVolume(_, _, _ string) error {
 	f.volumeDel++
 	return nil
+}
+
+func (f *fakeInstances) AttachDevice(_ context.Context, _, _ string, req instances.DeviceRequest) (instances.Detail, error) {
+	f.attached = append(f.attached, req)
+	return instances.Detail{}, nil
 }
 
 type fakeClusters struct{}
@@ -141,6 +147,44 @@ func testRequest(t *testing.T) Request {
 		Defaults:       map[string]string{"metrics.query_url": "http://192.0.2.1:8428"},
 		TemplateValues: map[string]string{"listen_port": "8428"},
 		HealthDelayMS:  1, HealthIntervalMS: 1, HealthFailureThreshold: 2,
+	}
+}
+
+func TestInstallTaskAttachesLANProxy(t *testing.T) {
+	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer health.Close()
+	ops := &fakeInstances{ip: "192.0.2.50"}
+	i, st, _ := newInstaller(t, ops, health)
+
+	req := testRequest(t)
+	req.LANAccess = true
+	req.LANListenIP = "192.0.2.21"
+	req.LANPort = 18428
+	task, err := i.Enqueue(context.Background(), req, "admin")
+	if err != nil {
+		t.Fatalf("Enqueue() error = %v", err)
+	}
+	if err := i.RunTask(context.Background(), task.ID); err != nil {
+		t.Fatalf("RunTask() error = %v", err)
+	}
+
+	done, err := st.GetHostTask(context.Background(), task.ID)
+	if err != nil || done.State != store.HostTaskSucceeded {
+		t.Fatalf("done task = %#v err=%v", done, err)
+	}
+	if len(ops.attached) != 1 {
+		t.Fatalf("attached devices = %#v", ops.attached)
+	}
+	device := ops.attached[0]
+	if device.Name != "lan-access" || device.Type != "proxy" ||
+		device.Listen != "tcp:192.0.2.21:18428" || device.Connect != "tcp:127.0.0.1:8428" {
+		t.Fatalf("proxy device = %#v", device)
+	}
+	entry, err := st.GetInstalledPlugin(context.Background(), "vm")
+	if err != nil || entry.ExternalURL != "http://192.0.2.21:18428" {
+		t.Fatalf("installed plugin = %#v err=%v", entry, err)
 	}
 }
 

@@ -90,13 +90,6 @@ function toggle(): void {
   }
 }
 
-function reinstall(): void {
-  if (entry.value) {
-    void plugins.startInstall({ id: entry.value.id })
-    detailTab.value = 'overview'
-  }
-}
-
 async function uninstall(): Promise<void> {
   if (!canUninstall.value || !entry.value) {
     return
@@ -196,6 +189,13 @@ function statusText(value: string): string {
                 </router-link>
                 <span v-else>—</span>
               </dd>
+              <dt>{{ t('plugins.detail.externalURL') }}</dt>
+              <dd>
+                <a v-if="entry.external_url" :href="entry.external_url" target="_blank" rel="noreferrer">
+                  {{ entry.external_url }}
+                </a>
+                <span v-else>—</span>
+              </dd>
             </dl>
 
             <h4>{{ t('plugins.detail.healthHistory') }}</h4>
@@ -215,7 +215,6 @@ function statusText(value: string): string {
               <el-button @click="toggle">
                 {{ entry.enabled ? t('plugins.detail.stop') : t('plugins.detail.start') }}
               </el-button>
-              <el-button @click="reinstall">{{ t('plugins.detail.reinstall') }}</el-button>
             </div>
 
             <PluginTaskPanel
