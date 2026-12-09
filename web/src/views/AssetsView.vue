@@ -13,6 +13,7 @@ import { useAssetsStore } from '@/stores/assets'
 import { useUploadsStore } from '@/stores/uploads'
 import { errorMessage } from '@/utils/errors'
 import { formatBytes } from '@/utils/format'
+import { defaultKeyName, parsePublicKeyLines, type ParsedPublicKey } from '@/utils/sshKeys'
 
 const assets = useAssetsStore()
 const uploads = useUploadsStore()
@@ -150,32 +151,99 @@ async function fetchISOs(): Promise<void> {
   }
 }
 
+const batchRows = ref<Array<ParsedPublicKey & { name: string }>>([])
+const batchNames = ref<Record<string, string>>({})
+
+const storedKeyBlobs = computed(() => {
+  const blobs = new Set<string>()
+  for (const key of assets.keyCache) {
+    for (const line of key.public_key.split('\n')) {
+      const blob = line.trim().split(/\s+/)[1]
+      if (blob) {
+        blobs.add(blob)
+      }
+    }
+  }
+  return blobs
+})
+
+function syncBatchRows(): void {
+  batchRows.value = parsePublicKeyLines(keyForm.public_key).map((key, index) => ({
+    ...key,
+    name: batchNames.value[key.blob] ?? defaultKeyName(key, index),
+  }))
+}
+
+watch(() => keyForm.public_key, syncBatchRows)
+
+function renameBatchRow(row: { blob: string; name: string }): void {
+  batchNames.value[row.blob] = row.name
+}
+
+function removeBatchRow(index: number): void {
+  keyForm.public_key = parsePublicKeyLines(keyForm.public_key)
+    .filter((_, i) => i !== index)
+    .map((key) => key.line)
+    .join('\n')
+}
+
 function openKeyDialog(key: Keystone | null): void {
   keyEditing.value = key
+  batchNames.value = {}
   keyForm.name = key?.name ?? ''
   keyForm.public_key = key?.public_key ?? ''
   keyForm.comment = key?.comment ?? ''
+  syncBatchRows()
   keyDialogOpen.value = true
 }
 
 async function submitKey(): Promise<void> {
-  if (!keyForm.name.trim() || !keyForm.public_key.trim()) {
-    ElMessage.error(t('assets.fieldsRequired'))
+  if (keyEditing.value) {
+    if (!keyForm.name.trim() || !keyForm.public_key.trim()) {
+      ElMessage.error(t('assets.fieldsRequired'))
+      return
+    }
+    try {
+      await assets.updateKey(keyEditing.value.id, {
+        name: keyForm.name.trim(),
+        public_key: keyForm.public_key.trim(),
+        comment: keyForm.comment.trim(),
+      })
+      ElMessage.success(t('assets.keySaved'))
+      keyDialogOpen.value = false
+    } catch (err) {
+      ElMessage.error(t('assets.failed', { error: errorMessage(err) }))
+    }
     return
   }
 
-  try {
-    const payload = { name: keyForm.name.trim(), public_key: keyForm.public_key.trim(), comment: keyForm.comment.trim() }
-    if (keyEditing.value) {
-      await assets.updateKey(keyEditing.value.id, payload)
-    } else {
-      await assets.createKey(payload)
-    }
-    ElMessage.success(t('assets.keySaved'))
-    keyDialogOpen.value = false
-  } catch (err) {
-    ElMessage.error(t('assets.failed', { error: errorMessage(err) }))
+  const rows = batchRows.value.filter(
+    (row) => row.valid && row.name.trim() && !storedKeyBlobs.value.has(row.blob),
+  )
+  if (!rows.length) {
+    ElMessage.error(t('assets.nothingToAdd'))
+    return
   }
+
+  let failed = 0
+  let firstError = ''
+  for (const row of rows) {
+    try {
+      await assets.createKey({ name: row.name.trim(), public_key: row.line })
+    } catch (err) {
+      failed += 1
+      if (!firstError) {
+        firstError = errorMessage(err)
+      }
+    }
+  }
+
+  if (failed) {
+    ElMessage.error(t('assets.batchPartial', { failed, error: firstError }))
+    return
+  }
+  ElMessage.success(t('assets.batchSaved', { count: rows.length }))
+  keyDialogOpen.value = false
 }
 
 async function confirmDeleteKey(key: Keystone): Promise<void> {
@@ -710,26 +778,58 @@ function sizeLabel(size: string): string {
     <el-dialog
       v-model="keyDialogOpen"
       :title="keyEditing ? t('assets.editKey') : t('assets.addKey')"
-      width="560px"
+      width="640px"
       destroy-on-close
     >
       <el-form label-position="top" @submit.prevent="submitKey">
-        <el-form-item :label="t('assets.keyName')">
-          <el-input v-model="keyForm.name" placeholder="user@example" />
-        </el-form-item>
-        <el-form-item :label="t('assets.keyPublic')">
-          <el-input
-            v-model="keyForm.public_key"
-            type="textarea"
-            :rows="5"
-            placeholder="ssh-ed25519 AAAA… comment"
-            spellcheck="false"
-          />
-          <p class="field-hint">{{ t('assets.keyHint') }}</p>
-        </el-form-item>
-        <el-form-item :label="t('assets.comment')">
-          <el-input v-model="keyForm.comment" :placeholder="t('assets.commentPlaceholder')" />
-        </el-form-item>
+        <template v-if="keyEditing">
+          <el-form-item :label="t('assets.keyName')">
+            <el-input v-model="keyForm.name" placeholder="user@example" />
+          </el-form-item>
+          <el-form-item :label="t('assets.keyPublic')">
+            <el-input
+              v-model="keyForm.public_key"
+              type="textarea"
+              :rows="5"
+              placeholder="ssh-ed25519 AAAA… comment"
+              spellcheck="false"
+            />
+            <p class="field-hint">{{ t('assets.keyHint') }}</p>
+          </el-form-item>
+          <el-form-item :label="t('assets.comment')">
+            <el-input v-model="keyForm.comment" :placeholder="t('assets.commentPlaceholder')" />
+          </el-form-item>
+        </template>
+        <template v-else>
+          <el-form-item :label="t('assets.keyPublic')">
+            <el-input
+              v-model="keyForm.public_key"
+              type="textarea"
+              :rows="6"
+              placeholder="ssh-ed25519 AAAA… comment"
+              spellcheck="false"
+            />
+            <p class="field-hint">{{ t('assets.keyHint') }}</p>
+          </el-form-item>
+          <el-form-item v-if="batchRows.length" :label="t('assets.parsedKeys')">
+            <div class="batch-key-list">
+              <div v-for="(row, index) in batchRows" :key="row.blob || index" class="batch-key-row">
+                <el-tag size="small" :type="row.valid ? 'info' : 'danger'">{{ row.type || '?' }}</el-tag>
+                <el-input
+                  v-if="row.valid"
+                  v-model="row.name"
+                  size="small"
+                  @input="renameBatchRow(row)"
+                />
+                <span v-else class="field-hint">{{ t('assets.keyInvalid') }}</span>
+                <el-tag v-if="row.valid && storedKeyBlobs.has(row.blob)" size="small" type="warning">
+                  {{ t('assets.keyExists') }}
+                </el-tag>
+                <el-button link type="danger" @click="removeBatchRow(index)">✕</el-button>
+              </div>
+            </div>
+          </el-form-item>
+        </template>
       </el-form>
       <template #footer>
         <el-button @click="keyDialogOpen = false">{{ t('common.cancel') }}</el-button>
@@ -884,6 +984,23 @@ function sizeLabel(size: string): string {
   text-overflow: ellipsis;
   white-space: nowrap;
   display: block;
+}
+
+.batch-key-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.batch-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.batch-key-row .el-input {
+  flex: 1;
 }
 
 .field-hint {
