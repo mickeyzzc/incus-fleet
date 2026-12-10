@@ -123,6 +123,10 @@ const storageCapacityHint = computed(() => {
   })
 })
 
+const storagePoolDriver = computed(() =>
+  pools.value.find((pool) => pool.name === form.storagePool)?.driver ?? '')
+const storageQuotaHint = computed(() =>
+  storagePoolDriver.value === 'dir' ? t('form.storageQuotaUnenforced') : '')
 const images = computed(() => instances.images(form.cluster))
 const filteredImages = computed(() =>
   images.value.filter((image) => !image.type || image.type === form.type),
@@ -577,6 +581,7 @@ async function submit(): Promise<void> {
           />
           <p class="field-hint">{{ t('validation.diskHint') }}</p>
           <p v-if="storageCapacityHint" class="field-hint">{{ storageCapacityHint }}</p>
+          <p v-if="storageQuotaHint" class="field-hint field-warn">{{ storageQuotaHint }}</p>
           <p v-if="form.rootDiskSize.trim() && !rootDiskSize.valid" class="field-error">
             {{ t('validation.sizeFormat') }}
           </p>

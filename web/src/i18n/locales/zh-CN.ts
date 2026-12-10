@@ -806,6 +806,7 @@ export default {
     memory: '内存限制',
     memoryPlaceholder: '例如 512MiB 或 2GiB',
     memoryCapacityHint: '集群内存：已用 {used} / 共 {total}',
+    storageQuotaUnenforced: '该存储池为 dir 驱动：磁盘大小会被记录，但不会作为配额强制执行。',
     storageCapacityHint: '集群存储：已用 {used} / 共 {total}',
     memoryHint: '内存上限，例如 2GiB；只填数字按 MiB 处理。',
     rootDisk: '根磁盘容量',

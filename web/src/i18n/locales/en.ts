@@ -810,6 +810,7 @@ export default {
     memoryPlaceholder: 'e.g. 512MiB or 2GiB',
     memoryCapacityHint: 'Cluster memory: {used} used / {total} total',
     storageCapacityHint: 'Cluster storage: {used} used / {total} total',
+    storageQuotaUnenforced: 'This pool uses the dir driver: the disk size is recorded but not enforced as a quota.',
     memoryHint: 'Memory limit, e.g. 2GiB. A bare number is treated as MiB.',
     rootDisk: 'Root disk size',
     rootDiskPlaceholder: 'e.g. 10GiB',
