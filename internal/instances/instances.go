@@ -335,6 +335,7 @@ func safeConfig(instance *api.Instance) map[string]string {
 		"limits.cpu",
 		"limits.memory",
 		"migration.stateful",
+		"oci.entrypoint",
 		"security.secureboot",
 	}
 

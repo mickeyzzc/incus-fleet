@@ -178,6 +178,7 @@ func TestGet(t *testing.T) {
 				"image.os":           "Debian",
 				"image.release":      "trixie",
 				"migration.stateful": "true",
+				"oci.entrypoint":     "/svc -retentionPeriod=30d",
 				"user.secret":        "hidden",
 			},
 			ExpandedDevices: api.DevicesMap{
@@ -206,7 +207,8 @@ func TestGet(t *testing.T) {
 	if !detail.Ephemeral || detail.OS != "Debian GNU/Linux" || detail.OSVersion != "13" || detail.Hostname != "vm1" {
 		t.Fatalf("Detail = %#v", detail)
 	}
-	if detail.Config["image.os"] != "Debian" || detail.Config["migration.stateful"] != "true" {
+	if detail.Config["image.os"] != "Debian" || detail.Config["migration.stateful"] != "true" ||
+		detail.Config["oci.entrypoint"] != "/svc -retentionPeriod=30d" {
 		t.Fatalf("Config = %#v", detail.Config)
 	}
 	if _, exists := detail.Config["user.secret"]; exists {
