@@ -148,6 +148,30 @@ describe('StoragePoolDialog', () => {
     }))
   })
 
+  it('rejects a source subdirectory that escapes the root', async () => {
+    vi.mocked(api.getResources).mockResolvedValue({
+      ...clusterResources(),
+      host_path_roots: ['/var/lib/incus'],
+    })
+    const store = useInstancesStore()
+    await store.fetchResources('c1')
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.findAll('input')[0]?.setValue('data')
+    const selects = wrapper.findAllComponents({ name: 'ElSelect' })
+    selects[0]!.vm.$emit('update:modelValue', 'dir')
+    selects[1]!.vm.$emit('update:modelValue', '/var/lib/incus')
+    await flushPromises()
+    await wrapper.findAll('input')[2]?.setValue('../etc')
+
+    await wrapper.findAll('button').at(-1)?.trigger('click')
+    await flushPromises()
+
+    expect(ElMessage.error).toHaveBeenCalledWith('The subdirectory must not contain ".."')
+    expect(api.createStoragePool).not.toHaveBeenCalled()
+  })
+
   it('reports save failures', async () => {
     vi.mocked(api.createStoragePool).mockRejectedValue(new Error('driver not supported'))
     const wrapper = mountDialog()

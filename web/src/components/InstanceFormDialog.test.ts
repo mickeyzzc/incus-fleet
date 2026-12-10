@@ -67,6 +67,7 @@ describe('InstanceFormDialog', () => {
     expect(api.listImages).toHaveBeenCalledWith('c1')
     expect(api.getResources).toHaveBeenCalledWith('c1')
     expect(api.listProfiles).toHaveBeenCalledWith('c1')
+    expect(wrapper.text()).toContain('not enforced as a quota')
 
     await wrapper.find('input[placeholder="e.g. web-01"]').setValue('newct')
     selectAt(wrapper, 0, '053059ea4e28')

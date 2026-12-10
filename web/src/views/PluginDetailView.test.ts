@@ -109,6 +109,19 @@ describe('PluginDetailView', () => {
     expect(api.togglePlugin).toHaveBeenCalledWith('vm', false)
   })
 
+  it('labels storage settings and warns that saving restarts the instance', async () => {
+    vi.mocked(api.getPlugin).mockResolvedValue(plugin({
+      config: { 'storage.max_disk_gb': '20', 'storage.retention_days': '30' },
+    }))
+    const { wrapper } = await render()
+    await tab(wrapper, 'Configuration').trigger('click')
+
+    const text = wrapper.text()
+    expect(text).toContain('Disk cap (GiB)')
+    expect(text).toContain('Log retention (days)')
+    expect(text).toContain('saving restarts the plugin instance')
+  })
+
   it('saves only operator-editable configuration values', async () => {
     const { wrapper } = await render()
     await tab(wrapper, 'Configuration').trigger('click')
