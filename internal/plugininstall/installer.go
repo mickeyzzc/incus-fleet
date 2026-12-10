@@ -366,7 +366,7 @@ func (i *Installer) finish(ctx context.Context, task *store.HostTask, runErr err
 		task.Error = ""
 		task.ErrorCode = ""
 	}
-	if err := i.cfg.Store.UpdateHostTask(context.Background(), task); err != nil {
+	if err := i.updateTask(context.Background(), task); err != nil {
 		i.cfg.Logger.Error("update plugin install task", "task", task.ID, "error", err)
 	}
 	state := task.State
@@ -419,6 +419,8 @@ func (i *Installer) Resume(ctx context.Context, id string) error {
 	}
 	task.State = store.HostTaskQueued
 	task.Attempt++
+	task.LeaseOwner = ""
+	task.LeaseUntil = time.Time{}
 	task.Error = ""
 	task.ErrorCode = ""
 	task.UpdatedAt = time.Now().UTC()
@@ -458,6 +460,11 @@ func (i *Installer) execute(ctx context.Context, task *store.HostTask) error {
 			i.rollback(ctx, task, cp.Step)
 			return ErrCanceled
 		}
+		if task.LeaseOwner != "" && current.LeaseOwner != task.LeaseOwner {
+			// The lease expired and another node reclaimed the task. Stop
+			// without rolling back: the new owner may already be working.
+			return fmt.Errorf("plugininstall: task %s lease lost to %q", task.ID, current.LeaseOwner)
+		}
 		if err := i.runStep(ctx, &req, &cp, step, task.CreatedBy); err != nil {
 			i.rollback(ctx, task, cp.Step)
 			return fmt.Errorf("plugininstall: step %s: %w", stepNames[step], err)
@@ -478,7 +485,7 @@ func (i *Installer) saveProgress(ctx context.Context, task *store.HostTask, cp c
 	}
 	task.Progress = string(raw)
 	task.UpdatedAt = time.Now().UTC()
-	if err := i.cfg.Store.UpdateHostTask(ctx, task); err != nil {
+	if err := i.updateTask(ctx, task); err != nil {
 		return fmt.Errorf("plugininstall: save checkpoint: %w", err)
 	}
 	_ = i.cfg.Store.AppendHostTaskEvent(ctx, &store.HostTaskEvent{
@@ -487,6 +494,16 @@ func (i *Installer) saveProgress(ctx context.Context, task *store.HostTask, cp c
 	})
 
 	return nil
+}
+
+// updateTask writes task progress. A leased task is updated with a fence so a
+// worker whose lease expired cannot resurrect or overwrite a reclaimed task;
+// the synchronous RunTask path has no lease and keeps the plain update.
+func (i *Installer) updateTask(ctx context.Context, task *store.HostTask) error {
+	if task.LeaseOwner != "" {
+		return i.cfg.Store.UpdateHostTaskLeased(ctx, task, task.LeaseOwner, store.HostTaskRunning)
+	}
+	return i.cfg.Store.UpdateHostTask(ctx, task)
 }
 
 func decodeCheckpoint(raw string) checkpoint {

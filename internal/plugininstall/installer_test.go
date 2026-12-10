@@ -527,3 +527,57 @@ func TestHandlerRunsClaimedTask(t *testing.T) {
 		t.Fatal("task id is empty")
 	}
 }
+
+func TestInstallTaskLeaseFencing(t *testing.T) {
+	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer health.Close()
+	i, st, _ := newInstaller(t, &fakeInstances{ip: "192.0.2.56"}, health)
+	ctx := context.Background()
+
+	task, err := i.Enqueue(ctx, testRequest(t), "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := st.ClaimHostTask(ctx, "worker-a", 10*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed.State = store.HostTaskRunning
+	if err := st.UpdateHostTaskLeased(ctx, claimed, "worker-a", store.HostTaskDispatched); err != nil {
+		t.Fatal(err)
+	}
+
+	// A checkpoint write from the lease owner is accepted.
+	if err := i.saveProgress(ctx, claimed, checkpoint{}, 0); err != nil {
+		t.Fatalf("saveProgress(owner) error = %v", err)
+	}
+
+	// The worker stops renewing: another node reclaims the task.
+	time.Sleep(20 * time.Millisecond)
+	reclaimed, err := st.ReclaimExpiredHostTasks(ctx, time.Now().UTC())
+	if err != nil || len(reclaimed) != 1 || reclaimed[0].ID != task.ID {
+		t.Fatalf("reclaimed = %#v, %v", reclaimed, err)
+	}
+
+	// The stale worker can neither write progress nor keep executing.
+	if err := i.saveProgress(ctx, claimed, checkpoint{}, 1); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("saveProgress(stale) error = %v", err)
+	}
+	if err := i.execute(ctx, claimed); err == nil || !strings.Contains(err.Error(), "lease lost") {
+		t.Fatalf("execute(stale) error = %v", err)
+	}
+
+	// Resume re-queues the task and clears the lease so it is claimable now.
+	if err := i.Resume(ctx, task.ID); err != nil {
+		t.Fatalf("Resume() error = %v", err)
+	}
+	requeued, err := st.GetHostTask(ctx, task.ID)
+	if err != nil || requeued.State != store.HostTaskQueued || requeued.LeaseOwner != "" || !requeued.LeaseUntil.IsZero() {
+		t.Fatalf("requeued = %#v, %v", requeued, err)
+	}
+	if _, err := st.ClaimHostTask(ctx, "worker-b", time.Minute); err != nil {
+		t.Fatalf("resumed task is not claimable: %v", err)
+	}
+}

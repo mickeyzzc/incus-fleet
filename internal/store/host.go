@@ -308,6 +308,47 @@ func (s *SQLStore) UpdateHostTask(ctx context.Context, task *HostTask) error {
 	return nil
 }
 
+// UpdateHostTaskLeased updates the execution fields of a task only while
+// worker still owns its lease and the task is in expectedState. Lease columns
+// are deliberately left alone: ClaimHostTask and RenewHostTaskLease own them,
+// and a checkpoint write must not roll a renewed lease back.
+//
+// A worker whose lease expired (the task was reclaimed elsewhere) or whose
+// task was canceled gets ErrConflict instead of overwriting newer state.
+func (s *SQLStore) UpdateHostTaskLeased(ctx context.Context, task *HostTask, worker, expectedState string) error {
+	if task == nil {
+		return errors.New("store: host task is nil")
+	}
+	worker = strings.TrimSpace(worker)
+	if worker == "" {
+		return errors.New("store: host task lease owner is empty")
+	}
+	if task.UpdatedAt.IsZero() {
+		task.UpdatedAt = time.Now().UTC()
+	}
+
+	const query = `UPDATE host_tasks SET
+		state = ?, progress = ?, result = ?, error_code = ?, error = ?,
+		started_at = ?, finished_at = ?, updated_at = ?
+		WHERE id = ? AND lease_owner = ? AND state = ?`
+	result, err := s.db.ExecContext(ctx, s.rebind(query), //nolint:gosec // query is a constant; rebind only swaps placeholders
+		task.State, task.Progress, task.Result, task.ErrorCode, task.Error,
+		unixNanos(task.StartedAt), unixNanos(task.FinishedAt), unixNanos(task.UpdatedAt),
+		task.ID, worker, expectedState)
+	if err != nil {
+		return fmt.Errorf("store: update leased host task: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: update leased host task: %w", err)
+	}
+	if affected == 0 {
+		return fmt.Errorf("store: host task %q: %w", task.ID, ErrConflict)
+	}
+
+	return nil
+}
+
 // GetHostTask loads one task by ID.
 func (s *SQLStore) GetHostTask(ctx context.Context, id string) (*HostTask, error) {
 	const query = `SELECT id, agent_id, cluster, member, type, state, idempotency_key,
@@ -747,53 +788,54 @@ func scanAgent(row rowScanner) (*Agent, error) {
 
 // ClaimHostTask leases one queued/dispatched task to a worker.
 //
-// The claim is a single conditional UPDATE: the row is selected by subquery and
-// re-checked in the same statement, so exactly one racer can flip the state.
+// The claim is a conditional UPDATE by id: the row is selected first, then
+// re-checked in the update statement, so exactly one racer can flip the state.
 // This matters because rqlite's database/sql transactions are no-ops — a
 // SELECT-then-UPDATE inside BeginTx would let two workers claim the same task.
-// The winner is read back by the exact lease_until it just wrote.
+// The winner is read back by id: two claims in the same clock tick share
+// lease_until, so a lookup by lease value could return another task.
 func (s *SQLStore) ClaimHostTask(ctx context.Context, worker string, lease time.Duration) (*HostTask, error) {
 	if lease <= 0 {
 		lease = 30 * time.Second
 	}
-	now := time.Now().UTC()
-	leaseUntil := now.Add(lease)
-	expiry := unixNanos(now)
+	expiry := unixNanos(time.Now().UTC())
 
-	const pick = `SELECT id FROM host_tasks
+	const pickQuery = `SELECT id FROM host_tasks
 		WHERE state IN (?, ?) AND (lease_until = 0 OR lease_until < ?)
 		ORDER BY created_at LIMIT 1`
-
-	query := `UPDATE host_tasks
+	const claimQuery = `UPDATE host_tasks
 		SET state = ?, lease_owner = ?, lease_until = ?, updated_at = ?
-		WHERE id = (` + pick + `)
-		  AND state IN (?, ?) AND (lease_until = 0 OR lease_until < ?)`
+		WHERE id = ? AND state IN (?, ?) AND (lease_until = 0 OR lease_until < ?)`
 
-	// Argument order follows the SQL text: SET clause first, then the
-	// subquery inside WHERE, then the outer re-check.
-	result, err := s.db.ExecContext(ctx, s.rebind(query), //nolint:gosec // query is a constant; rebind only swaps placeholders
-		HostTaskDispatched, worker, unixNanos(leaseUntil), expiry,
-		HostTaskQueued, HostTaskDispatched, expiry,
-		HostTaskQueued, HostTaskDispatched, expiry,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("store: claim host task: %w", err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return nil, fmt.Errorf("store: claim host task: %w", err)
-	}
-	if affected == 0 {
-		return nil, fmt.Errorf("store: host task: %w", ErrNotFound)
+	for attempt := 0; attempt < 4; attempt++ {
+		var id string
+		if err := s.db.QueryRowContext(ctx, s.rebind(pickQuery), //nolint:gosec // query is a constant; rebind only swaps placeholders
+			HostTaskQueued, HostTaskDispatched, expiry).Scan(&id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, fmt.Errorf("store: host task: %w", ErrNotFound)
+			}
+			return nil, fmt.Errorf("store: claim host task lookup: %w", err)
+		}
+
+		now := time.Now().UTC()
+		result, err := s.db.ExecContext(ctx, s.rebind(claimQuery), //nolint:gosec // query is a constant; rebind only swaps placeholders
+			HostTaskDispatched, worker, unixNanos(now.Add(lease)), unixNanos(now),
+			id, HostTaskQueued, HostTaskDispatched, expiry)
+		if err != nil {
+			return nil, fmt.Errorf("store: claim host task: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return nil, fmt.Errorf("store: claim host task: %w", err)
+		}
+		if affected == 0 {
+			// Another worker claimed the row between the select and the update.
+			continue
+		}
+		return s.GetHostTask(ctx, id)
 	}
 
-	var id string
-	if err := s.db.QueryRowContext(ctx, s.rebind( //nolint:gosec // query is a constant; rebind only swaps placeholders
-		`SELECT id FROM host_tasks WHERE lease_owner = ? AND lease_until = ?`),
-		worker, unixNanos(leaseUntil)).Scan(&id); err != nil {
-		return nil, fmt.Errorf("store: claim host task lookup: %w", err)
-	}
-	return s.GetHostTask(ctx, id)
+	return nil, fmt.Errorf("store: host task: %w", ErrNotFound)
 }
 
 // RenewHostTaskLease extends a lease owned by worker.
@@ -828,4 +870,74 @@ func (s *SQLStore) ReleaseHostTask(ctx context.Context, id, worker string) error
 		return fmt.Errorf("store: host task %q: %w", id, ErrConflict)
 	}
 	return nil
+}
+
+// ReclaimExpiredHostTasks fails tasks whose lease expired without a renewal,
+// typically because the worker crashed. The plan and checkpoint are kept, so
+// an operator can resume the task from the UI.
+//
+// The update is a compare-and-swap on (state, lease_until): a worker that
+// renews or finishes between the select and the update leaves the row
+// unmatched, so a live task is never failed by a racer. Running tasks without
+// a lease (the synchronous RunTask path) are left alone. It returns the tasks
+// this call actually reclaimed.
+func (s *SQLStore) ReclaimExpiredHostTasks(ctx context.Context, now time.Time) ([]*HostTask, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	expiry := unixNanos(now)
+
+	const selectQuery = `SELECT id FROM host_tasks
+		WHERE state IN (?, ?) AND lease_until > 0 AND lease_until < ?
+		ORDER BY created_at`
+	rows, err := s.db.QueryContext(ctx, s.rebind(selectQuery), HostTaskRunning, HostTaskAccepted, expiry)
+	if err != nil {
+		return nil, fmt.Errorf("store: list expired host tasks: %w", err)
+	}
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("store: scan expired host task: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("store: list expired host tasks: %w", err)
+	}
+	_ = rows.Close()
+
+	const updateQuery = `UPDATE host_tasks SET
+		state = ?, result = ?, error_code = ?, error = ?,
+		lease_owner = '', lease_until = 0, finished_at = ?, updated_at = ?
+		WHERE id = ? AND state IN (?, ?) AND lease_until > 0 AND lease_until < ?`
+	out := make([]*HostTask, 0, len(ids))
+	for _, id := range ids {
+		result, err := s.db.ExecContext(ctx, s.rebind(updateQuery), //nolint:gosec // query is a constant; rebind only swaps placeholders
+			HostTaskFailed, "failed", "lease_expired", "lease expired before the worker finished; resume the task to retry",
+			expiry, expiry, id, HostTaskRunning, HostTaskAccepted, expiry)
+		if err != nil {
+			return out, fmt.Errorf("store: reclaim host task %q: %w", id, err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return out, fmt.Errorf("store: reclaim host task %q: %w", id, err)
+		}
+		if affected == 0 {
+			continue
+		}
+		_ = s.AppendHostTaskEvent(ctx, &HostTaskEvent{
+			ID: NewID(), TaskID: id, At: now, State: HostTaskFailed,
+			Message: "lease expired; task reclaimed",
+		})
+		task, err := s.GetHostTask(ctx, id)
+		if err != nil {
+			continue
+		}
+		out = append(out, task)
+	}
+
+	return out, nil
 }

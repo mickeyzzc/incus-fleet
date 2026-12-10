@@ -56,6 +56,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Expired host-task leases are reclaimed: a task left `running` by a crashed
+  worker is marked failed with `lease_expired` (resumable from the UI), a worker
+  whose lease cannot be renewed stops its handler, and a stale worker can no
+  longer overwrite the task after it was reclaimed.
 - Plugin installs that request a data disk now require an explicit `instance`
   name instead of running the format/mount step against an empty name, and a
   missing image alias is imported from another online fleet cluster.

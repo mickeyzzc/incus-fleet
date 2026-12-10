@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,4 +145,92 @@ func TestRunLogsClaimError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
 	defer cancel()
 	runner.Run(ctx)
+}
+
+// failRenewStore keeps every real store behavior except lease renewal, which
+// always fails, so the runner believes the lease is gone.
+type failRenewStore struct {
+	*store.SQLStore
+}
+
+func (failRenewStore) RenewHostTaskLease(context.Context, string, string, time.Time) error {
+	return errors.New("renew unavailable")
+}
+
+func TestRunOnceStopsHandlerWhenLeaseIsLost(t *testing.T) {
+	st := openStore(t)
+	createTask(t, st, "task-loss", "test.block")
+	runner := New(failRenewStore{st}, "worker-1", 40*time.Millisecond, time.Second, testLogger())
+	handlerErr := make(chan error, 1)
+	runner.Register("test.block", func(ctx context.Context, _ *store.HostTask) (string, error) {
+		<-ctx.Done()
+		handlerErr <- ctx.Err()
+		return "", ctx.Err()
+	})
+
+	finished, err := runner.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-handlerErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("handler context error = %v", err)
+		}
+	default:
+		t.Fatal("handler was not stopped after the lease was lost")
+	}
+	if finished.State != store.HostTaskFailed || !strings.Contains(finished.Error, "context canceled") {
+		t.Fatalf("finished = %#v", finished)
+	}
+}
+
+func TestRunReclaimsExpiredTask(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := st.CreateHostTask(ctx, &store.HostTask{ID: "task-stale", Cluster: "c1", Member: "n1",
+		Type: "test.never", State: store.HostTaskQueued, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := st.ClaimHostTask(ctx, "dead-worker", 10*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed.State = store.HostTaskRunning
+	if err := st.UpdateHostTaskLeased(ctx, claimed, "dead-worker", store.HostTaskDispatched); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := New(st, "worker-2", 20*time.Millisecond, 5*time.Millisecond, testLogger())
+	var ran atomic.Bool
+	runner.Register("test.never", func(context.Context, *store.HostTask) (string, error) {
+		ran.Store(true)
+		return "", nil
+	})
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		runner.Run(runCtx)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		task, err := st.GetHostTask(ctx, "task-stale")
+		if err == nil && task.State == store.HostTaskFailed {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	task, err := st.GetHostTask(ctx, "task-stale")
+	if err != nil || task.State != store.HostTaskFailed || task.ErrorCode != "lease_expired" {
+		t.Fatalf("task = %#v, %v", task, err)
+	}
+	if ran.Load() {
+		t.Fatal("reclaimed task must not run")
+	}
 }

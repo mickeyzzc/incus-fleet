@@ -769,3 +769,123 @@ func TestHostTaskNilAndMissingGuards(t *testing.T) {
 		t.Fatal("RecordHostAudit(nil) should fail")
 	}
 }
+
+func TestUpdateHostTaskLeasedFences(t *testing.T) {
+	ctx := context.Background()
+	s := openSQLite(t)
+	now := time.Now().UTC()
+	if err := s.CreateHostTask(ctx, &HostTask{ID: "task-fence", Cluster: "c1", Member: "n1",
+		Type: "x", State: HostTaskQueued, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := s.ClaimHostTask(ctx, "worker-1", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The renew goroutine extends the lease in the database; a checkpoint write
+	// must not roll it back to the claim value.
+	renewed := time.Now().Add(10 * time.Minute).UTC()
+	if err := s.RenewHostTaskLease(ctx, claimed.ID, "worker-1", renewed); err != nil {
+		t.Fatal(err)
+	}
+
+	running := *claimed
+	running.State = HostTaskRunning
+	running.StartedAt = now
+	if err := s.UpdateHostTaskLeased(ctx, &running, "worker-2", HostTaskDispatched); !errors.Is(err, ErrConflict) {
+		t.Fatalf("wrong owner error = %v", err)
+	}
+	if err := s.UpdateHostTaskLeased(ctx, &running, "worker-1", HostTaskRunning); !errors.Is(err, ErrConflict) {
+		t.Fatalf("wrong expected state error = %v", err)
+	}
+	if err := s.UpdateHostTaskLeased(ctx, &running, "worker-1", HostTaskDispatched); err != nil {
+		t.Fatalf("leased update error = %v", err)
+	}
+	got, err := s.GetHostTask(ctx, claimed.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != HostTaskRunning || !got.LeaseUntil.Equal(renewed) || got.LeaseOwner != "worker-1" {
+		t.Fatalf("task = %#v, lease %v want %v", got, got.LeaseUntil, renewed)
+	}
+	if err := s.UpdateHostTaskLeased(ctx, nil, "worker-1", HostTaskRunning); err == nil {
+		t.Fatal("nil task should fail")
+	}
+	if err := s.UpdateHostTaskLeased(ctx, &running, "  ", HostTaskRunning); err == nil {
+		t.Fatal("empty worker should fail")
+	}
+}
+
+func TestReclaimExpiredHostTasks(t *testing.T) {
+	ctx := context.Background()
+	s := openSQLite(t)
+	now := time.Now().UTC()
+
+	// A live running task with a long lease must never be reclaimed.
+	if err := s.CreateHostTask(ctx, &HostTask{ID: "task-live", Cluster: "c1", Member: "n1",
+		Type: "x", State: HostTaskQueued, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	live, err := s.ClaimHostTask(ctx, "worker-2", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.State = HostTaskRunning
+	if err := s.UpdateHostTaskLeased(ctx, live, "worker-2", HostTaskDispatched); err != nil {
+		t.Fatal(err)
+	}
+
+	// A running task whose worker stopped renewing.
+	if err := s.CreateHostTask(ctx, &HostTask{ID: "task-expired", Cluster: "c1", Member: "n1",
+		Type: "x", State: HostTaskQueued, Plan: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	expired, err := s.ClaimHostTask(ctx, "worker-1", 10*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired.State = HostTaskRunning
+	if err := s.UpdateHostTaskLeased(ctx, expired, "worker-1", HostTaskDispatched); err != nil {
+		t.Fatal(err)
+	}
+
+	// The synchronous RunTask path runs without a lease and must be left alone.
+	if err := s.CreateHostTask(ctx, &HostTask{ID: "task-no-lease", Cluster: "c1", Member: "n1",
+		Type: "x", State: HostTaskRunning, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	reclaimed, err := s.ReclaimExpiredHostTasks(ctx, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reclaimed) != 1 || reclaimed[0].ID != "task-expired" {
+		t.Fatalf("reclaimed = %#v", reclaimed)
+	}
+	got, err := s.GetHostTask(ctx, "task-expired")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != HostTaskFailed || got.ErrorCode != "lease_expired" ||
+		got.LeaseOwner != "" || !got.LeaseUntil.IsZero() || got.Plan != "{}" {
+		t.Fatalf("expired task = %#v", got)
+	}
+	events, err := s.ListHostTaskEvents(ctx, "task-expired")
+	if err != nil || len(events) != 1 || events[0].State != HostTaskFailed {
+		t.Fatalf("events = %#v, %v", events, err)
+	}
+
+	// A second pass has nothing left to reclaim.
+	again, err := s.ReclaimExpiredHostTasks(ctx, time.Now().UTC())
+	if err != nil || len(again) != 0 {
+		t.Fatalf("second reclaim = %#v, %v", again, err)
+	}
+	if liveTask, _ := s.GetHostTask(ctx, "task-live"); liveTask.State != HostTaskRunning || liveTask.LeaseOwner != "worker-2" {
+		t.Fatalf("live = %#v", liveTask)
+	}
+	if noLease, _ := s.GetHostTask(ctx, "task-no-lease"); noLease.State != HostTaskRunning {
+		t.Fatalf("no-lease = %#v", noLease)
+	}
+}
