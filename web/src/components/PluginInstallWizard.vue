@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 
 import type { ClusterSummary, PluginCatalogEntry, PluginInstallRequest } from '@/api/types'
 import { humanText } from '@/plugins/messages'
+import { useInstancesStore } from '@/stores/instances'
 
 const props = defineProps<{
   visible: boolean
@@ -19,6 +20,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const instances = useInstancesStore()
 
 const step = ref(0)
 const chosenId = ref('')
@@ -32,6 +34,8 @@ const form = reactive({
   memory: '',
   disk: '',
   network: '',
+  storagePool: 'default',
+  dataDiskGB: '',
   filesystem: 'ext4',
   mountPoint: '/data',
   upstream: '',
@@ -64,6 +68,8 @@ const lanValid = computed(() => {
 })
 const networkOptions = computed(() =>
   props.clusters.find((item) => item.name === form.cluster)?.networks ?? [])
+const storagePools = computed(() =>
+  (instances.resources(form.cluster)?.storage_pools ?? []).map((pool) => pool.name))
 const canAdvance = computed(() => {
   if (step.value !== 0) {
     return true
@@ -94,11 +100,21 @@ function reset(): void {
   form.member = ''
   form.upstream = ''
   form.lanEnabled = false
+  form.storagePool = 'default'
+  form.dataDiskGB = ''
   applyEntryDefaults(props.catalog.find((item) => item.id === chosenId.value))
+  if (form.cluster) {
+    void instances.fetchResources(form.cluster)
+  }
 }
 
 watch(chosenId, (id) => applyEntryDefaults(props.catalog.find((entry) => entry.id === id)))
-watch(() => form.cluster, () => { form.lanIp = lanIpOptions.value[0] ?? '' })
+watch(() => form.cluster, (cluster) => {
+  form.lanIp = lanIpOptions.value[0] ?? ''
+  if (cluster) {
+    void instances.fetchResources(cluster)
+  }
+})
 
 watch(() => props.visible, (visible) => {
   if (visible) {
@@ -140,6 +156,13 @@ function confirm(): void {
       .filter((key): key is string => Boolean(key))
     if (approvals.length > 0) {
       request.approvals = approvals
+    }
+    if (form.storagePool.trim()) {
+      request.storage_pool = form.storagePool.trim()
+    }
+    const dataDisk = Number(form.dataDiskGB)
+    if (Number.isInteger(dataDisk) && dataDisk > 0) {
+      request.data_disk_gb = dataDisk
     }
     if (form.lanEnabled && form.lanIp.trim()) {
       request.lan_access = true
@@ -235,6 +258,16 @@ function confirm(): void {
           <el-select v-model="form.network" filterable allow-create default-first-option style="width: 100%">
             <el-option v-for="network in networkOptions" :key="network" :label="network" :value="network" />
           </el-select>
+        </el-form-item>
+      </div>
+      <div class="wizard-grid">
+        <el-form-item :label="t('plugins.wizard.storagePool')">
+          <el-select v-model="form.storagePool" filterable allow-create default-first-option style="width: 100%">
+            <el-option v-for="pool in storagePools" :key="pool" :label="pool" :value="pool" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="t('plugins.wizard.dataDisk')">
+          <el-input v-model="form.dataDiskGB" :placeholder="t('plugins.wizard.dataDiskHint')" />
         </el-form-item>
       </div>
       <div class="wizard-lan">

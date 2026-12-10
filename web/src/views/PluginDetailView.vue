@@ -13,7 +13,7 @@ import { usePluginsStore } from '@/stores/plugins'
 
 const props = defineProps<{ id: string }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const router = useRouter()
 const auth = useAuthStore()
 const plugins = usePluginsStore()
@@ -125,6 +125,15 @@ async function restoreWiring(key: string): Promise<void> {
 function statusText(value: string): string {
   return t(`plugins.status.${value}`)
 }
+
+/** Friendly labels for known config keys; unknown keys stay verbatim. */
+function configLabel(key: string): string {
+  const path = `plugins.detail.configLabels.${key}`
+  return te(path) ? t(path) : key
+}
+
+const hasStorageConfig = computed(() =>
+  Object.keys(configValues).some((key) => key.startsWith('storage.')))
 </script>
 
 <template>
@@ -230,9 +239,10 @@ function statusText(value: string): string {
           <div v-else-if="tab.key === 'configuration'" class="detail-block detail-config">
             <p class="muted">{{ t('plugins.configurationHint') }}</p>
             <p v-if="configError" class="action-error" role="alert">{{ configError }}</p>
+            <p v-if="hasStorageConfig" class="muted">{{ t('plugins.detail.storageHint') }}</p>
             <template v-if="Object.keys(configValues).length > 0">
               <label v-for="key in Object.keys(configValues)" :key="key" class="config-field">
-                <span>{{ key }}</span>
+                <span>{{ configLabel(key) }}</span>
                 <el-input v-model="configValues[key]" />
               </label>
               <el-button type="primary" :loading="plugins.loading" @click="saveConfig">

@@ -414,6 +414,31 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
+func TestSetConfig(t *testing.T) {
+	srv := &incusfake.Server{Instance: manageInstance("vm1")}
+	svc := newTestService(t, map[string]*incusfake.Server{"c1": srv})
+	if _, err := svc.SetConfig(context.Background(), "c1", "vm1", map[string]string{
+		"oci.entrypoint": "/svc -retentionPeriod=30d",
+		"image.os":       "",
+	}); err != nil {
+		t.Fatalf("SetConfig() error = %v", err)
+	}
+	updates := srv.UpdateArgs()
+	if len(updates) != 1 {
+		t.Fatalf("update calls = %d", len(updates))
+	}
+	config := updates[0].Instance.Config
+	if config["oci.entrypoint"] != "/svc -retentionPeriod=30d" {
+		t.Fatalf("entrypoint = %q", config["oci.entrypoint"])
+	}
+	if _, ok := config["image.os"]; ok {
+		t.Fatal("empty value should delete the key")
+	}
+	if _, err := svc.SetConfig(context.Background(), "c1", "missing", map[string]string{"a": "b"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing instance error = %v", err)
+	}
+}
+
 func TestUpdateClearsLimitsAndIPs(t *testing.T) {
 	instance := manageInstance("vm1")
 	instance.Devices["eth0"]["ipv4.address"] = "10.0.0.60"

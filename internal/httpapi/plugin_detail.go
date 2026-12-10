@@ -3,8 +3,10 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,14 +48,36 @@ func (a *API) putPluginConfig(w http.ResponseWriter, r *http.Request) {
 	for _, template := range manifest.Install.Templates {
 		merged[template.Name] = template.Default
 	}
+	// storage.* keys are fleet settings, not manifest templates: keep them out
+	// of template validation but persist and apply them below.
+	storageValues := map[string]string{}
 	for key, value := range req.Config {
-		merged[strings.TrimSpace(key)] = strings.TrimSpace(value)
+		key = strings.TrimSpace(key)
+		if strings.HasPrefix(key, "storage.") {
+			storageValues[key] = strings.TrimSpace(value)
+			continue
+		}
+		merged[key] = strings.TrimSpace(value)
 	}
 	resolved, err := plugin.RenderTemplates(manifest, merged)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
 		return
 	}
+	var entry *store.InstalledPlugin
+	if stored, err := a.store.GetInstalledPlugin(r.Context(), id); err == nil {
+		entry = stored
+	}
+
+	// Storage limits change the OCI entrypoint and restart the service, so
+	// apply them before persisting: a failed restart must not look saved.
+	if len(storageValues) > 0 && entry != nil && entry.Cluster != "" && entry.Instance != "" && a.instances != nil {
+		if err := a.applyStorageLimits(r.Context(), id, entry, storageValues); err != nil {
+			a.serviceError(w, r, err)
+			return
+		}
+	}
+
 	for key, value := range req.Config {
 		if err := a.store.UpsertPluginConfig(r.Context(), id, strings.TrimSpace(key), strings.TrimSpace(value)); err != nil {
 			a.serviceError(w, r, err)
@@ -61,17 +85,13 @@ func (a *API) putPluginConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Apply the new values to the installed instance immediately. A connect-only
-	// plugin has no instance, so there is nothing to re-inject.
-	if entry, err := a.store.GetInstalledPlugin(r.Context(), id); err == nil &&
-		entry.Cluster != "" && entry.Instance != "" && a.instances != nil {
-		script := plugin.ConfigScript(resolved)
-		if err := a.instances.UploadFile(entry.Cluster, entry.Instance, "/tmp/fleet-plugin-config.sh", []byte(script)); err != nil {
+	// Re-inject template values through the file API: OCI service images ship
+	// no shell, so a script would fail silently.
+	if entry != nil && entry.Cluster != "" && entry.Instance != "" && a.instances != nil {
+		_ = a.instances.MkdirDir(entry.Cluster, entry.Instance, "/etc/fleet-plugin")
+		if err := a.instances.UploadFile(entry.Cluster, entry.Instance, "/etc/fleet-plugin/config.env",
+			[]byte(plugin.ConfigEnv(resolved))); err != nil {
 			a.logger.Warn("plugin config upload failed", "plugin", id, "error", err)
-		} else if result, err := a.instances.RunOps(r.Context(), entry.Cluster, entry.Instance, instances.OpsRequest{
-			Action: "run-script", Script: "sh /tmp/fleet-plugin-config.sh",
-		}); err != nil || result.ExitCode != 0 {
-			a.logger.Warn("plugin config apply failed", "plugin", id, "error", err, "exit", result.ExitCode)
 		}
 	}
 
@@ -86,6 +106,107 @@ func (a *API) putPluginConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+// applyStorageLimits rewrites the OCI entrypoint with the requested cap and
+// retention, then restarts the instance so the flags take effect.
+func (a *API) applyStorageLimits(ctx context.Context, id string, entry *store.InstalledPlugin, values map[string]string) error {
+	item, ok := a.findCatalogItem(id)
+	if !ok || item.Entrypoint == "" {
+		return fmt.Errorf("%w: storage limits are not supported for %s", instances.ErrInvalidRequest, id)
+	}
+	detail, err := a.instances.Get(entry.Cluster, entry.Instance)
+	if err != nil {
+		return err
+	}
+	current := strings.TrimSpace(detail.Config["oci.entrypoint"])
+	currentMax, currentDays := parseStorageEntrypoint(current)
+	maxDiskGB, err := storageValue(values, "storage.max_disk_gb", currentMax)
+	if err != nil {
+		return err
+	}
+	retentionDays, err := storageValue(values, "storage.retention_days", currentDays)
+	if err != nil {
+		return err
+	}
+	next := storageEntrypoint(item.Entrypoint, current, maxDiskGB, retentionDays)
+	if next == current {
+		return nil
+	}
+	if _, err := a.instances.SetConfig(ctx, entry.Cluster, entry.Instance, map[string]string{"oci.entrypoint": next}); err != nil {
+		return err
+	}
+	if err := a.instances.Action(ctx, entry.Cluster, entry.Instance, instances.ActionRequest{Action: "restart"}); err != nil {
+		return fmt.Errorf("restart %s to apply storage limits: %w", entry.Instance, err)
+	}
+
+	return nil
+}
+
+// storageValue parses one optional non-negative integer, keeping the current
+// value when the key is absent.
+func storageValue(values map[string]string, key string, current int) (int, error) {
+	raw, ok := values[key]
+	if !ok {
+		return current, nil
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 0 {
+		return 0, fmt.Errorf("%w: %s must be a non-negative integer", instances.ErrInvalidRequest, key)
+	}
+
+	return value, nil
+}
+
+// storageEntrypoint keeps the service command and unrelated flags, replaces
+// the retention flags, and appends the requested ones.
+func storageEntrypoint(base, current string, maxDiskGB, retentionDays int) string {
+	fields := strings.Fields(current)
+	kept := make([]string, 0, len(fields)+2)
+	for index, field := range fields {
+		if index == 0 && !strings.HasPrefix(field, "-") {
+			continue
+		}
+		if strings.HasPrefix(field, "-retention.maxDiskSpaceUsageBytes=") ||
+			strings.HasPrefix(field, "-retentionPeriod=") {
+			continue
+		}
+		kept = append(kept, field)
+	}
+	if len(kept) == 0 || strings.HasPrefix(kept[0], "-") {
+		kept = append([]string{base}, kept...)
+	}
+	if maxDiskGB > 0 {
+		kept = append(kept, fmt.Sprintf("-retention.maxDiskSpaceUsageBytes=%d", int64(maxDiskGB)<<30))
+	}
+	if retentionDays > 0 {
+		kept = append(kept, fmt.Sprintf("-retentionPeriod=%dd", retentionDays))
+	}
+
+	return strings.Join(kept, " ")
+}
+
+// parseStorageEntrypoint reads the effective values back from the entrypoint.
+func parseStorageEntrypoint(entrypoint string) (maxDiskGB, retentionDays int) {
+	for _, field := range strings.Fields(entrypoint) {
+		switch {
+		case strings.HasPrefix(field, "-retention.maxDiskSpaceUsageBytes="):
+			if value, err := strconv.ParseInt(strings.TrimPrefix(field, "-retention.maxDiskSpaceUsageBytes="), 10, 64); err == nil {
+				maxDiskGB = int(value >> 30)
+			}
+		case strings.HasPrefix(field, "-retentionPeriod="):
+			value := strings.TrimSuffix(strings.TrimPrefix(field, "-retentionPeriod="), "d")
+			if days, err := strconv.Atoi(value); err == nil {
+				retentionDays = days
+			}
+		}
+	}
+
+	return maxDiskGB, retentionDays
 }
 
 // deletePluginWiring restores one approved key to its captured static default,

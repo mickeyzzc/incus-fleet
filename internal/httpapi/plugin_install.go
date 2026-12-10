@@ -46,6 +46,9 @@ type pluginCatalogItem struct {
 	// third-party plugin bundles. Built-ins use InstallHook directly.
 	InstallScriptFile string `json:"install_script_file,omitempty"`
 	InstallHook       string `json:"-"`
+	// Entrypoint is the OCI process command. When set, the plugin's storage
+	// cap and retention can be applied as entrypoint flags.
+	Entrypoint string `json:"-"`
 	// Effects are the wiring changes the operator approves in the wizard.
 	// Each key is sent back as an approval on install.
 	Effects []pluginEffectView `json:"effects,omitempty"`
@@ -85,6 +88,7 @@ var builtinPluginCatalog = []pluginCatalogItem{
 		Network:     "incusbr0",
 		Port:        9428,
 		HealthPath:  "/health",
+		Entrypoint:  "/victoria-logs-prod",
 	},
 	{
 		ID:          "hive",

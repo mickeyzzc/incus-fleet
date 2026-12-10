@@ -1087,6 +1087,9 @@ export interface PluginInstallRequest {
   lan_access?: boolean
   lan_listen_ip?: string
   lan_port?: number
+  /** Where the instance and its data volume live. */
+  storage_pool?: string
+  data_disk_gb?: number
   /** Advanced data-disk settings collected by the install wizard. */
   filesystem?: string
   mount_point?: string

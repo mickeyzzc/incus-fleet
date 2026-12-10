@@ -469,6 +469,54 @@ func (s *Service) Update(ctx context.Context, clusterName, name string, req Upda
 	return s.Get(clusterName, name)
 }
 
+// SetConfig merges arbitrary instance config keys; an empty value deletes the
+// key. It exists for settings without a first-class field, such as the OCI
+// entrypoint used to pass service storage limits.
+func (s *Service) SetConfig(ctx context.Context, clusterName, name string, values map[string]string) (Detail, error) {
+	if len(values) == 0 {
+		return s.Get(clusterName, name)
+	}
+
+	client, err := s.client(clusterName)
+	if err != nil {
+		return Detail{}, err
+	}
+
+	instance, etag, err := client.GetInstance(name)
+	if err != nil {
+		if isNotFound(err) {
+			return Detail{}, fmt.Errorf("%w: %s:%s", ErrNotFound, clusterName, name)
+		}
+
+		return Detail{}, fmt.Errorf("instances: get %s:%s: %w", clusterName, name, err)
+	}
+
+	put := instance.InstancePut
+	put.Config = copyConfig(instance.Config)
+	put.Devices = copyDevices(instance.Devices)
+	put.Profiles = append([]string{}, instance.Profiles...)
+	for key, value := range values {
+		if strings.TrimSpace(value) == "" {
+			delete(put.Config, key)
+		} else {
+			put.Config[key] = value
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, updateTimeout)
+	defer cancel()
+
+	op, err := client.UpdateInstance(name, put, etag)
+	if err != nil {
+		return Detail{}, fmt.Errorf("instances: update config %s:%s: %w", clusterName, name, err)
+	}
+	if err := waitOperation(ctx, op, "update config "+name); err != nil {
+		return Detail{}, err
+	}
+
+	return s.Get(clusterName, name)
+}
+
 // Rename changes an instance's name and waits for the operation.
 func (s *Service) Rename(ctx context.Context, clusterName, name, newName string) (Detail, error) {
 	newName = strings.TrimSpace(newName)
