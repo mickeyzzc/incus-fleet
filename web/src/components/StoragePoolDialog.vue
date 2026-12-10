@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 
@@ -34,6 +34,8 @@ const form = reactive({
   config: {} as Record<string, string>,
 })
 const source = reactive({ value: '' })
+const sourceRoot = ref('')
+const sourceSubdir = ref('')
 
 const visible = computed({
   get: () => props.modelValue,
@@ -58,13 +60,31 @@ watch(
     source.value = config['source'] ?? ''
     delete config['source']
     form.config = config
+    sourceRoot.value = ''
+    sourceSubdir.value = props.pool?.name ?? form.name
+    void instances.fetchResources(props.cluster)
   },
   { immediate: true },
 )
 
+const hostPathRoots = computed(() => instances.resources(props.cluster)?.host_path_roots ?? [])
+
+/** Compose the pool source from an allowed root and a subdirectory. */
+function effectiveSource(): string {
+  if (isEdit.value) return source.value.trim()
+  const root = sourceRoot.value.trim().replace(/\/+$/, '')
+  if (!root) return ''
+  const sub = (sourceSubdir.value.trim() || form.name.trim()).replace(/^\/+/, '')
+  if (!sub) return ''
+  if (sub.split('/').includes('..')) return ''
+  return root + '/' + sub
+}
+
 function request(): { name?: string; driver?: string; description?: string; config?: Record<string, string> } {
   const config = { ...form.config }
-  if (source.value.trim()) config['source'] = source.value.trim()
+  // A pool's source is immutable: only send it when creating.
+  const resolvedSource = isEdit.value ? '' : effectiveSource()
+  if (resolvedSource) config['source'] = resolvedSource
   const payload = {
     description: form.description.trim(),
     config: Object.keys(config).length > 0 ? config : undefined,
@@ -84,6 +104,9 @@ function validate(): string {
     }
     if (!form.driver) {
       return t('admin.validationDriver')
+    }
+    if (sourceSubdir.value.includes('..')) {
+      return t('admin.validationSource')
     }
   }
 
@@ -137,8 +160,22 @@ async function submit(): Promise<void> {
       </el-form-item>
 
       <el-form-item :label="t('admin.poolSource')">
-        <el-input v-model="source.value" placeholder="/var/lib/incus/storage-pools/default" />
-        <p class="field-hint">{{ t('admin.poolSourceHint') }}</p>
+        <span v-if="isEdit" class="mono">{{ source.value || '—' }}</span>
+        <template v-else>
+          <div class="source-grid">
+            <el-select v-model="sourceRoot" clearable style="width: 100%">
+              <el-option :label="t('admin.poolSourceDefault')" value="" />
+              <el-option v-for="root in hostPathRoots" :key="root" :label="root" :value="root" />
+            </el-select>
+            <el-input
+              v-model="sourceSubdir"
+              :disabled="!sourceRoot"
+              :placeholder="t('admin.poolSourceSubdir')"
+            />
+          </div>
+          <p class="field-hint">{{ t('admin.poolSourceHint') }}</p>
+          <p v-if="effectiveSource()" class="field-hint mono">{{ effectiveSource() }}</p>
+        </template>
       </el-form-item>
 
       <el-form-item :label="t('admin.config')">
@@ -161,6 +198,8 @@ async function submit(): Promise<void> {
 </template>
 
 <style scoped>
+.source-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+.mono { font-family: var(--fleet-mono, ui-monospace, monospace); font-size: 12px; }
 .field-hint {
   margin: 4px 0 0;
   color: var(--el-text-color-secondary);

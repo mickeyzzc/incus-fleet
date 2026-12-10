@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -166,6 +167,23 @@ func (a *API) decoratePluginView(r *http.Request, view *pluginView) error {
 		view.HealthHistory = append(view.HealthHistory, pluginHealthView{
 			At: sample.At.Format(time.RFC3339), Status: sample.Status, Detail: sample.Detail,
 		})
+	}
+	// OCI service plugins expose their effective storage limits so the
+	// configuration tab can show and edit them.
+	if item, ok := a.findCatalogItem(view.ID); ok && item.Entrypoint != "" &&
+		view.Instance != "" && a.instances != nil {
+		if detail, err := a.instances.Get(view.Cluster, view.Instance); err == nil {
+			maxDiskGB, retentionDays := parseStorageEntrypoint(detail.Config["oci.entrypoint"])
+			if view.Config == nil {
+				view.Config = map[string]string{}
+			}
+			if _, exists := view.Config["storage.max_disk_gb"]; !exists {
+				view.Config["storage.max_disk_gb"] = strconv.Itoa(maxDiskGB)
+			}
+			if _, exists := view.Config["storage.retention_days"]; !exists {
+				view.Config["storage.retention_days"] = strconv.Itoa(retentionDays)
+			}
+		}
 	}
 
 	return nil

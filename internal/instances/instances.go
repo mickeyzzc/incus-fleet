@@ -23,6 +23,10 @@ var ErrNotFound = errors.New("instances: not found")
 type Service struct {
 	clusters *clusters.Manager
 
+	// allowedHostPaths bounds absolute host paths exposed to guests or used as
+	// storage pool sources. Relative values are volume/network names.
+	allowedHostPaths []string
+
 	// dial opens a TCP connection to a SPICE listener. Tests replace it to
 	// point at an ephemeral listener; production uses net.DialTimeout.
 	dial func(addr string, timeout time.Duration) (net.Conn, error)
@@ -62,11 +66,22 @@ func WithLogger(logger *slog.Logger) Option {
 	return func(s *Service) { s.logger = logger }
 }
 
+// WithAllowedHostPaths restricts which absolute host paths may back storage
+// pools or be attached to guests. Empty keeps the package default.
+func WithAllowedHostPaths(paths []string) Option {
+	return func(s *Service) { s.allowedHostPaths = normalizeHostPaths(paths) }
+}
+
 // New creates an instance inventory service.
 func New(manager *clusters.Manager, opts ...Option) *Service {
-	s := &Service{clusters: manager, dial: func(addr string, timeout time.Duration) (net.Conn, error) {
-		return net.DialTimeout("tcp", addr, timeout)
-	}, iso: newXorrisoTool("xorriso")}
+	s := &Service{
+		clusters:         manager,
+		allowedHostPaths: normalizeHostPaths(nil),
+		dial: func(addr string, timeout time.Duration) (net.Conn, error) {
+			return net.DialTimeout("tcp", addr, timeout)
+		},
+		iso: newXorrisoTool("xorriso"),
+	}
 	for _, opt := range opts {
 		opt(s)
 	}

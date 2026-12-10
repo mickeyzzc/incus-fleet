@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
+import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -41,6 +42,8 @@ async function render(
   selectedId = 'vm',
   clusters: Array<Record<string, unknown>> = [{ name: 'c1', display_name: 'c1', online: true }],
 ) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   const wrapper = mount(PluginInstallWizard, {
     props: {
       visible: true,
@@ -49,7 +52,7 @@ async function render(
       clusters: clusters as never,
       loading: false,
     },
-    global: { plugins: [ElementPlus], stubs: { ElDialog: DialogStub } },
+    global: { plugins: [ElementPlus, pinia], stubs: { ElDialog: DialogStub } },
   })
   await wrapper.vm.$nextTick()
   return wrapper
@@ -124,6 +127,7 @@ describe('PluginInstallWizard', () => {
       memory: '4GiB',
       disk: '20GiB',
       network: 'incusbr0',
+      storage_pool: 'default',
       filesystem: 'ext4',
       mount_point: '/data',
       approvals: ['metrics.query_url'],

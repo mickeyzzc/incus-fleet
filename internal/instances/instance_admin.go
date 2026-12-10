@@ -292,6 +292,9 @@ func (s *Service) DeleteVolume(clusterName, pool, name string) error {
 // source first provisions a custom volume of the requested size and mounts
 // that; reruns reuse the same volume.
 func (s *Service) AttachDevice(ctx context.Context, clusterName, name string, req DeviceRequest) (Detail, error) {
+	if err := s.validateHostPath("device source", req.Source); err != nil {
+		return Detail{}, err
+	}
 	deviceName := strings.TrimSpace(req.Name)
 	if validateName(deviceName) != nil {
 		return Detail{}, fmt.Errorf("%w: device name is invalid", ErrInvalidRequest)
@@ -467,6 +470,9 @@ func (s *Service) DetachDevice(ctx context.Context, clusterName, name, deviceNam
 // parent keys, which Incus rejects when combined with "network". Empty
 // addresses and sizes clear their key, matching the instance update semantics.
 func (s *Service) UpdateDevice(ctx context.Context, clusterName, name, deviceName string, req DeviceRequest) (Detail, error) {
+	if err := s.validateHostPath("device source", req.Source); err != nil {
+		return Detail{}, err
+	}
 	deviceName = strings.TrimSpace(deviceName)
 	if validateName(deviceName) != nil {
 		return Detail{}, fmt.Errorf("%w: device name is invalid", ErrInvalidRequest)

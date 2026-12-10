@@ -28,8 +28,16 @@ type Config struct {
 	Mesh        MeshConfig    `yaml:"mesh"`
 	Unattended  Unattended    `yaml:"unattended"`
 	Plugins     PluginsConfig `yaml:"plugins"`
+	Storage     StorageConfig `yaml:"storage"`
 	LocalMember string        `yaml:"local_member"`
 	Clusters    []Cluster     `yaml:"clusters"`
+}
+
+// StorageConfig bounds where host-backed storage may live. Every absolute host
+// path used by a storage pool or attached to a guest must sit under one of
+// these roots, so a typo or a careless paste cannot expose the host root.
+type StorageConfig struct {
+	AllowedHostPaths []string `yaml:"allowed_host_paths"`
 }
 
 // Plugin defaults applied by applyDefaults.
@@ -369,6 +377,14 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("INCUS_FLEET_METRICS_REMOTE_WRITE_SPOOL_PARTITION"); v != "" {
 		c.Metrics.RemoteWrite.SpoolPartition = v
 	}
+	if v := os.Getenv("INCUS_FLEET_STORAGE_ALLOWED_HOST_PATHS"); v != "" {
+		c.Storage.AllowedHostPaths = nil
+		for _, part := range strings.Split(v, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				c.Storage.AllowedHostPaths = append(c.Storage.AllowedHostPaths, trimmed)
+			}
+		}
+	}
 	if v := os.Getenv("INCUS_FLEET_MESH_SECRET"); v != "" {
 		c.Mesh.Secret = v
 	}
@@ -401,6 +417,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Server.LogLevel == "" {
 		c.Server.LogLevel = "info"
+	}
+	if len(c.Storage.AllowedHostPaths) == 0 {
+		c.Storage.AllowedHostPaths = []string{"/var/lib/incus"}
 	}
 	if c.Database.Driver == "" {
 		c.Database.Driver = "sqlite"

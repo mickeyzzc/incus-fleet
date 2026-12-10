@@ -145,6 +145,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger, opts ...O
 	instancesService := instances.New(manager,
 		instances.WithUnattendedWorkDir(cfg.Unattended.WorkDir),
 		instances.WithXorriso(cfg.Unattended.XorrisoPath),
+		instances.WithAllowedHostPaths(cfg.Storage.AllowedHostPaths),
 		instances.WithLogger(logger),
 	)
 	// The instance ops service runs commands inside a guest; the migration
