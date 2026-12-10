@@ -17,9 +17,10 @@ import (
 type Store interface {
 	ClaimHostTask(ctx context.Context, worker string, lease time.Duration) (*store.HostTask, error)
 	RenewHostTaskLease(ctx context.Context, id, worker string, until time.Time) error
-	UpdateHostTask(ctx context.Context, task *store.HostTask) error
+	UpdateHostTaskLeased(ctx context.Context, task *store.HostTask, worker, expectedState string) error
 	AppendHostTaskEvent(ctx context.Context, event *store.HostTaskEvent) error
 	ReleaseHostTask(ctx context.Context, id, worker string) error
+	ReclaimExpiredHostTasks(ctx context.Context, now time.Time) ([]*store.HostTask, error)
 }
 
 // Handler executes one claimed task and returns a short result summary.
@@ -71,13 +72,26 @@ func (r *Runner) Worker() string { return r.worker }
 func (r *Runner) Run(ctx context.Context) {
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
+	var lastReclaim time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			// Every HA node reclaims expired leases at most once per lease
+			// period; the store's compare-and-swap makes the race harmless.
+			if time.Since(lastReclaim) >= r.lease {
+				lastReclaim = time.Now()
+				reclaimed, err := r.store.ReclaimExpiredHostTasks(ctx, time.Now().UTC())
+				if err != nil {
+					r.logger.Warn("task runner reclaim failed", "error", err, "worker", r.worker)
+				}
+				for _, task := range reclaimed {
+					r.logger.Warn("reclaimed task with an expired lease", "task", task.ID, "worker", r.worker)
+				}
+			}
 			if _, err := r.RunOnce(ctx); err != nil && !errors.Is(err, store.ErrNotFound) {
-				r.logger.Warn("task runner claim failed", "error", err, "worker", r.worker)
+				r.logger.Warn("task runner iteration failed", "error", err, "worker", r.worker)
 			}
 		}
 	}
@@ -91,7 +105,7 @@ func (r *Runner) RunOnce(ctx context.Context) (*store.HostTask, error) {
 		return nil, err
 	}
 
-	renewCtx, cancelRenew := context.WithCancel(ctx)
+	runCtx, cancelRun := context.WithCancel(ctx)
 	renewDone := make(chan struct{})
 	go func() {
 		defer close(renewDone)
@@ -99,23 +113,30 @@ func (r *Runner) RunOnce(ctx context.Context) (*store.HostTask, error) {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-renewCtx.Done():
+			case <-runCtx.Done():
 				return
 			case <-ticker.C:
-				if err := r.store.RenewHostTaskLease(renewCtx, task.ID, r.worker, time.Now().UTC().Add(r.lease)); err != nil {
-					r.logger.Warn("task lease renewal failed", "task", task.ID, "error", err)
+				if err := r.store.RenewHostTaskLease(runCtx, task.ID, r.worker, time.Now().UTC().Add(r.lease)); err != nil {
+					// The lease is the right to write results. If it cannot be
+					// renewed, another node may reclaim the task, so stop the
+					// handler instead of letting two workers run it.
+					r.logger.Warn("task lease renewal failed; stopping task", "task", task.ID, "error", err)
+					cancelRun()
+					return
 				}
 			}
 		}
+	}()
+	defer func() {
+		cancelRun()
+		<-renewDone
 	}()
 
 	now := time.Now().UTC()
 	task.State = store.HostTaskRunning
 	task.StartedAt = now
 	task.UpdatedAt = now
-	if err := r.store.UpdateHostTask(ctx, task); err != nil {
-		cancelRenew()
-		<-renewDone
+	if err := r.store.UpdateHostTaskLeased(ctx, task, r.worker, store.HostTaskDispatched); err != nil {
 		return task, err
 	}
 	_ = r.store.AppendHostTaskEvent(ctx, &store.HostTaskEvent{
@@ -130,10 +151,10 @@ func (r *Runner) RunOnce(ctx context.Context) (*store.HostTask, error) {
 	if handler == nil {
 		runErr = fmt.Errorf("taskrunner: no handler registered for %q", task.Type)
 	} else {
-		summary, runErr = safeRun(ctx, handler, task)
+		summary, runErr = safeRun(runCtx, handler, task)
 	}
 
-	cancelRenew()
+	cancelRun()
 	<-renewDone
 
 	finish := time.Now().UTC()
@@ -153,7 +174,12 @@ func (r *Runner) RunOnce(ctx context.Context) (*store.HostTask, error) {
 			task.Progress = summary
 		}
 	}
-	if err := r.store.UpdateHostTask(context.Background(), task); err != nil {
+	// Fenced write: if the lease was lost (task reclaimed or canceled), the
+	// newer state wins and this worker's result is discarded.
+	if err := r.store.UpdateHostTaskLeased(context.Background(), task, r.worker, store.HostTaskRunning); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			r.logger.Warn("task result discarded: lease lost or task already finished", "task", task.ID)
+		}
 		return task, err
 	}
 	_ = r.store.AppendHostTaskEvent(context.Background(), &store.HostTaskEvent{
