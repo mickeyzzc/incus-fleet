@@ -42,6 +42,7 @@ const form = reactive({
 const poolVolumes = computed(() =>
   form.pool ? instances.volumes(props.cluster, form.pool) : [],
 )
+const hostPathRoots = computed(() => instances.resources(props.cluster)?.host_path_roots ?? [])
 
 watch(
   [() => attachOpen.value, () => form.pool],
@@ -422,6 +423,9 @@ async function detach(name: string): Promise<void> {
               />
             </el-select>
             <p class="field-hint">{{ t('devices.sourceHint') }}</p>
+            <p v-if="hostPathRoots.length" class="field-hint">
+              {{ t('devices.sourceHostHint', { roots: hostPathRoots.join(', ') }) }}
+            </p>
           </el-form-item>
           <el-form-item :label="t('devices.path')">
             <el-input v-model="form.path" :placeholder="t('form.diskPathPlaceholder')" />
@@ -528,6 +532,9 @@ async function detach(name: string): Promise<void> {
           <el-form-item :label="t('devices.source')">
             <el-input v-model="editForm.source" />
             <p class="field-hint">{{ t('devices.sourceHint') }}</p>
+            <p v-if="hostPathRoots.length" class="field-hint">
+              {{ t('devices.sourceHostHint', { roots: hostPathRoots.join(', ') }) }}
+            </p>
           </el-form-item>
           <el-form-item :label="t('devices.path')">
             <el-input v-model="editForm.path" :placeholder="t('form.diskPathPlaceholder')" />
@@ -577,10 +584,18 @@ async function detach(name: string): Promise<void> {
 }
 
 .device-config {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  display: block;
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* The config column holds several key=value pairs; wrapping keeps every
+   value readable instead of hiding it behind an ellipsis. */
+.device-config :deep(.copyable-value) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }
 
 .device-detail {

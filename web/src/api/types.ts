@@ -193,6 +193,8 @@ export interface NetworkResource {
 export interface ClusterResources {
   storage_pools: StoragePoolResource[]
   networks: NetworkResource[]
+  /** Host directories that storage pools and disk devices may use. */
+  host_path_roots?: string[]
 }
 
 /** Request used to create or update a storage pool. */

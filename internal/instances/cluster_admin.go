@@ -63,6 +63,11 @@ func (s *Service) CreateStoragePool(clusterName string, req StoragePoolRequest) 
 	if req.Driver == "" {
 		return fmt.Errorf("%w: storage pool driver is required", ErrInvalidRequest)
 	}
+	if source := strings.TrimSpace(req.Config["source"]); source != "" {
+		if err := s.validateHostPath("storage pool source", source); err != nil {
+			return err
+		}
+	}
 
 	client, err := s.client(clusterName)
 	if err != nil {
@@ -89,6 +94,11 @@ func (s *Service) UpdateStoragePool(clusterName, name string, req StoragePoolReq
 	name = strings.TrimSpace(name)
 	if err := validateResourceName("storage pool", name); err != nil {
 		return err
+	}
+	if source := strings.TrimSpace(req.Config["source"]); source != "" {
+		if err := s.validateHostPath("storage pool source", source); err != nil {
+			return err
+		}
 	}
 
 	client, err := s.client(clusterName)

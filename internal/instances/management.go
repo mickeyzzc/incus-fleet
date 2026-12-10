@@ -141,6 +141,8 @@ type Network struct {
 type Resources struct {
 	StoragePools []StoragePool `json:"storage_pools"`
 	Networks     []Network     `json:"networks"`
+	// HostPathRoots are the directories host-backed storage may live under.
+	HostPathRoots []string `json:"host_path_roots"`
 }
 
 // Create makes an instance from a local image and waits for the operation.
@@ -148,6 +150,11 @@ func (s *Service) Create(ctx context.Context, clusterName string, req CreateRequ
 	req.Name = strings.TrimSpace(req.Name)
 	if err := validateCreateRequest(req); err != nil {
 		return Detail{}, err
+	}
+	for _, disk := range req.Disks {
+		if err := s.validateHostPath("disk source", disk.Source); err != nil {
+			return Detail{}, err
+		}
 	}
 
 	client, err := s.client(clusterName)
@@ -792,8 +799,9 @@ func (s *Service) Resources(clusterName string) (Resources, error) {
 	}
 
 	out := Resources{
-		StoragePools: make([]StoragePool, 0, len(pools)),
-		Networks:     []Network{},
+		StoragePools:  make([]StoragePool, 0, len(pools)),
+		Networks:      []Network{},
+		HostPathRoots: s.AllowedHostPaths(),
 	}
 
 	for _, pool := range pools {

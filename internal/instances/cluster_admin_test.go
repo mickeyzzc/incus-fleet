@@ -89,6 +89,20 @@ func TestCreateStoragePool(t *testing.T) {
 	}
 }
 
+func TestCreateStoragePoolRejectsOutsideSource(t *testing.T) {
+	srv := &incusfake.Server{}
+	svc := newTestService(t, map[string]*incusfake.Server{"c1": srv})
+	err := svc.CreateStoragePool("c1", StoragePoolRequest{
+		Name: "escape", Driver: "dir", Config: map[string]string{"source": "/"},
+	})
+	if !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("CreateStoragePool() error = %v", err)
+	}
+	if len(srv.CreatePoolArgs()) != 0 {
+		t.Fatal("incus should not be called for a rejected source")
+	}
+}
+
 func TestUpdateStoragePool(t *testing.T) {
 	srv := &incusfake.Server{Pools: []api.StoragePool{{
 		Name:        "default",
@@ -100,7 +114,7 @@ func TestUpdateStoragePool(t *testing.T) {
 
 	req := StoragePoolRequest{
 		Description: strPtr("new"),
-		Config:      map[string]string{"source": "/srv/new", "volume.size": ""},
+		Config:      map[string]string{"source": "/var/lib/incus/storage-pools/new", "volume.size": ""},
 	}
 	if err := svc.UpdateStoragePool("c1", "default", req); err != nil {
 		t.Fatalf("UpdateStoragePool() error = %v", err)
@@ -113,7 +127,7 @@ func TestUpdateStoragePool(t *testing.T) {
 	if args[0].Name != "default" || args[0].ETag != "pool-etag" || args[0].Pool.Description != "new" {
 		t.Fatalf("updated pool = %#v", args[0])
 	}
-	if args[0].Pool.Config["source"] != "/srv/new" {
+	if args[0].Pool.Config["source"] != "/var/lib/incus/storage-pools/new" {
 		t.Fatalf("source = %q", args[0].Pool.Config["source"])
 	}
 	if _, ok := args[0].Pool.Config["volume.size"]; ok {

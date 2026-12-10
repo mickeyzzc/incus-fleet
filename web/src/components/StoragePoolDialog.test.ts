@@ -99,30 +99,53 @@ describe('StoragePoolDialog', () => {
 
     expect(api.updateStoragePool).toHaveBeenCalledWith('c1', 'default', {
       description: 'renamed pool',
-      config: { source: '/srv/incus' },
+      config: undefined,
     })
     expect(wrapper.emitted('saved')).toEqual([['default']])
   })
 
-  it('persists a structured source path and cancels cleanly', async () => {
+  it('shows an existing source read-only and cancels cleanly', async () => {
     const wrapper = mountDialog({ pool: pool({ config: {} }) })
     await flushPromises()
 
-    await wrapper
-      .find('input[placeholder="/var/lib/incus/storage-pools/default"]')
-      .setValue('/srv/fleet-pool')
+    expect(wrapper.find('input[placeholder^="/var/lib/incus"]').exists()).toBe(false)
     await wrapper.findAll('button').at(-1)?.trigger('click')
     await flushPromises()
 
     expect(api.updateStoragePool).toHaveBeenCalledWith('c1', 'default', {
       description: 'local disk',
-      config: { source: '/srv/fleet-pool' },
+      config: undefined,
     })
 
     const cancel = wrapper.findAll('button').find((b) => b.text().includes('Cancel'))
     await cancel!.trigger('click')
     await flushPromises()
     expect(wrapper.emitted('update:modelValue')).toContainEqual([false])
+  })
+
+  it('offers only server-approved roots for a new pool source', async () => {
+    vi.mocked(api.getResources).mockResolvedValue({
+      ...clusterResources(),
+      host_path_roots: ['/var/lib/incus'],
+    })
+    const store = useInstancesStore()
+    await store.fetchResources('c1')
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.findAll('input')[0]?.setValue('data')
+    const selects = wrapper.findAllComponents({ name: 'ElSelect' })
+    selects[0]!.vm.$emit('update:modelValue', 'dir')
+    selects[1]!.vm.$emit('update:modelValue', '/var/lib/incus')
+    await flushPromises()
+
+    await wrapper.findAll('button').at(-1)?.trigger('click')
+    await flushPromises()
+
+    expect(api.createStoragePool).toHaveBeenCalledWith('c1', expect.objectContaining({
+      name: 'data',
+      config: { source: '/var/lib/incus/data' },
+    }))
   })
 
   it('reports save failures', async () => {
