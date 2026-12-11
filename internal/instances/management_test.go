@@ -282,6 +282,22 @@ func TestCreateDefaults(t *testing.T) {
 	}
 }
 
+func TestCreateAppliesExtraConfig(t *testing.T) {
+	srv := &incusfake.Server{Instance: &api.Instance{Name: "ct1"}}
+	svc := newTestService(t, map[string]*incusfake.Server{"c1": srv})
+
+	_, err := svc.Create(context.Background(), "c1", CreateRequest{
+		Name: "ct1", Image: "debian",
+		Config: map[string]string{"oci.entrypoint": "/svc -httpAuth.username=fleet"},
+	})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if got := srv.CreateArgs()[0].Config["oci.entrypoint"]; got != "/svc -httpAuth.username=fleet" {
+		t.Fatalf("entrypoint = %q", got)
+	}
+}
+
 func TestCreateNoStart(t *testing.T) {
 	srv := &incusfake.Server{Instance: &api.Instance{Name: "ct1"}}
 	svc := newTestService(t, map[string]*incusfake.Server{"c1": srv})

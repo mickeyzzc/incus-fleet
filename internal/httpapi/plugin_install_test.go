@@ -20,6 +20,7 @@ import (
 	"github.com/mickeyzzc/incus-fleet/internal/clusters"
 	"github.com/mickeyzzc/incus-fleet/internal/config"
 	"github.com/mickeyzzc/incus-fleet/internal/instances"
+	"github.com/mickeyzzc/incus-fleet/internal/plugininstall"
 	"github.com/mickeyzzc/incus-fleet/internal/store"
 	"github.com/mickeyzzc/incus-fleet/internal/testutil/incusfake"
 )
@@ -477,5 +478,32 @@ func TestPluginCatalogPinsImageDigest(t *testing.T) {
 	}
 	if items[1].ImageDigest != "" {
 		t.Fatalf("vmlogs should stay unpinned, got %q", items[1].ImageDigest)
+	}
+}
+
+func TestServiceConfigAddsVMLogsAuth(t *testing.T) {
+	config, err := serviceConfig(pluginCatalogItem{ID: "vmlogs", Entrypoint: "/victoria-logs-prod"})
+	if err != nil {
+		t.Fatalf("serviceConfig() error = %v", err)
+	}
+	entrypoint := config["oci.entrypoint"]
+	if !strings.Contains(entrypoint, "-httpAuth.username=fleet") {
+		t.Fatalf("entrypoint = %q", entrypoint)
+	}
+	username, password := plugininstall.EntrypointBasicAuth(entrypoint)
+	if username != "fleet" || len(password) < 16 {
+		t.Fatalf("auth = %q/%q", username, password)
+	}
+
+	fresh, err := serviceConfig(pluginCatalogItem{ID: "vmlogs", Entrypoint: "/victoria-logs-prod"})
+	if err != nil {
+		t.Fatalf("serviceConfig() error = %v", err)
+	}
+	if fresh["oci.entrypoint"] == entrypoint {
+		t.Fatal("expected a fresh password per install")
+	}
+
+	if config, err := serviceConfig(pluginCatalogItem{ID: "vm", Entrypoint: "/victoria-metrics-prod"}); err != nil || config != nil {
+		t.Fatalf("non-vmlogs config = %#v err=%v", config, err)
 	}
 }
