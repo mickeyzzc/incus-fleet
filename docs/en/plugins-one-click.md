@@ -50,11 +50,13 @@ A VictoriaLogs install writes HTTP basic auth into the OCI entrypoint:
 username `fleet`, random password per install (`-httpAuth.username` /
 `-httpAuth.password`). The fleet UI and `GET /api/v1/logs/query` read the
 credentials from the instance entrypoint and authenticate on the operator's
-behalf. Direct LAN clients must send `-u fleet:<password>`; the password is
-visible with `incus config get fleet-vmlogs oci.entrypoint`. Query, UI and
-delete endpoints reject an unauthenticated request, which closes the "any device
-on the LAN can read logs" gap; `/health` stays open for probes. Older installs
-keep working until their entrypoint is updated.
+behalf. Direct LAN clients must send `-u fleet:<password>`. The password is
+generated at instance creation and stored only in the instance entrypoint, not in
+the task plan or plugin config; it is visible with
+`incus config get fleet-vmlogs oci.entrypoint`. Query, UI and delete endpoints
+reject an unauthenticated request, which closes the "any device on the LAN can
+read logs" gap; `/health` stays open for probes. Older installs keep working
+until their entrypoint is updated.
 
 ## What install does
 
