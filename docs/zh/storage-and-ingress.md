@@ -15,9 +15,11 @@
 `INCUS_FLEET_STORAGE_ALLOWED_HOST_PATHS`）同时约束存储池 source、磁盘设备 source
 和创建实例的磁盘 source；校验前会解析符号链接，相对值仍视为卷名。
 
+同一白名单也约束加入集群成员时的存储源：加入对话框只提供批准的根目录，
+旧默认值 `/srv/incus` 只有在运维显式加入白名单后才被接受。
+
 剩余存储工作：
 
-- #46 加入集群成员的 `storage_source` 仍绕过白名单；
 - #49 存储容量 80% / 90% 告警；
 - #50 OCI 镜像按 digest 固定；
 - #51 真正的每实例配额方案（project quota 或 LVM thin）。

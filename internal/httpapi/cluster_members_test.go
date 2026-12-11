@@ -112,6 +112,7 @@ func newJoinHandler(t *testing.T, f *apiFixture, dialer remote.Dialer) {
 		nodejoin.WithFetch(func(context.Context, string) ([]byte, error) { return []byte("KEY"), nil }),
 		nodejoin.WithWait(100*time.Millisecond, 5*time.Millisecond),
 		nodejoin.WithReadyTimeout(20*time.Millisecond),
+		nodejoin.WithAllowedHostPaths([]string{"/srv/incus"}),
 	)
 
 	f.handler = New(Deps{

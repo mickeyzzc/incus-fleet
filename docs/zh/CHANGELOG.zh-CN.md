@@ -42,6 +42,9 @@
   接口并轮询真实进度。
 - agent 遥测与日志上报默认关闭；安装 `vmlogs` 会启用日志检索；安装 `vm` 并批准
   `metrics.remote_write_url` 后会在运行时切换 remote-write 目标。
+- 加入集群时会按 `storage.allowed_host_paths` 校验 `storage_source`（与磁盘、存储池
+  source 相同的白名单）。Web UI 改为选择批准的根目录而不是自由填写，旧的
+  `/srv/incus` 默认值需要运维显式加入白名单。
 
 ### 修复
 

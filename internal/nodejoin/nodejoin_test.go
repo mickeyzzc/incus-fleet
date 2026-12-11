@@ -258,6 +258,7 @@ func newJoinFixture(t *testing.T, configure func(*incusfake.Server)) *joinFixtur
 		WithFetch(func(context.Context, string) ([]byte, error) { return []byte("KEY"), nil }),
 		WithWait(300*time.Millisecond, 10*time.Millisecond),
 		WithReadyTimeout(30*time.Millisecond),
+		WithAllowedHostPaths([]string{"/srv/incus", "/data/incus"}),
 	)
 
 	return &joinFixture{
@@ -468,7 +469,7 @@ func TestJoinOfflineCluster(t *testing.T) {
 	}
 	t.Cleanup(manager.Close)
 
-	service := New(manager, config.NodeAccess{}, testLogger())
+	service := New(manager, config.NodeAccess{}, testLogger(), WithAllowedHostPaths([]string{"/srv/incus"}))
 	_, err = service.Join(context.Background(), "c2", Request{
 		Address: "198.51.100.11", SSHUser: "node-admin", IgnoreHostKey: true,
 	})
@@ -1014,6 +1015,19 @@ func TestNormalizeRequestDefaults(t *testing.T) {
 	}
 	if normalized.IncusRepo != DefaultIncusRepo || normalized.IncusRepoKey != DefaultIncusKey {
 		t.Fatalf("repo defaults = %#v", normalized)
+	}
+}
+
+func TestNormalizeRequestRejectsStorageSourceOutsideAllowedPaths(t *testing.T) {
+	f := newJoinFixture(t, nil)
+	f.service.allowedHostPaths = []string{"/var/lib/incus"}
+	for _, source := range []string{"/etc/incus", "/srv/incus", ""} {
+		if _, err := f.service.normalizeRequest(Request{Address: "198.51.100.11", StorageSource: source}); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("storage source %q error = %v", source, err)
+		}
+	}
+	if _, err := f.service.normalizeRequest(Request{Address: "198.51.100.11", StorageSource: "/var/lib/incus/pool"}); err != nil {
+		t.Fatalf("allowed source error = %v", err)
 	}
 }
 

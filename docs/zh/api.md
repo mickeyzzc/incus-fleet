@@ -290,7 +290,7 @@ POST /api/v1/auth/logout
 - `sudo_password` 仅在 SSH 账户需要密码执行 sudo 时使用一次。加入成功后，fleet 会为该账户安装免密白名单。
 - `install_incus` 会添加 apt 源（`incus_repo`/`incus_repo_key`）并安装软件包。安装的版本必须与集群的 Incus 版本一致。
 - `ignore_host_key` 跳过 SSH 主机密钥校验，适用于尚未加入 `known_hosts` 的节点。
-- `storage_source` 填充每个成员的 `storage-pool/default/source`；默认 `/srv/incus`。
+- `storage_source` 填充每个成员的 `storage-pool/default/source`；默认 `/srv/incus`，只有位于 `storage.allowed_host_paths` 内（与磁盘、存储池 source 相同的白名单）才会被接受。
 
 `201` 返回加入的成员和准备步骤：
 

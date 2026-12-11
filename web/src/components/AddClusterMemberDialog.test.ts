@@ -6,6 +6,14 @@ import { ElMessage } from 'element-plus'
 import AddClusterMemberDialog from './AddClusterMemberDialog.vue'
 import { api } from '@/api'
 
+const { fetchResourcesMock } = vi.hoisted(() => ({ fetchResourcesMock: vi.fn() }))
+vi.mock('@/stores/instances', () => ({
+  useInstancesStore: () => ({
+    resources: () => ({ host_path_roots: ['/var/lib/incus'] }),
+    fetchResources: fetchResourcesMock,
+  }),
+}))
+
 const ElInputStub = defineComponent({
   name: 'ElInput',
   props: ['modelValue', 'placeholder', 'type', 'showPassword', 'autocomplete'],
@@ -32,6 +40,32 @@ const ElInputNumberStub = defineComponent({
         value: props.modelValue,
         onInput: (event: Event) => emit('update:modelValue', Number((event.target as HTMLInputElement).value)),
       })
+  },
+})
+
+const ElSelectStub = defineComponent({
+  name: 'ElSelect',
+  props: ['modelValue', 'placeholder', 'disabled'],
+  emits: ['update:modelValue'],
+  setup(props, { emit, slots }) {
+    return () =>
+      h(
+        'select',
+        {
+          value: props.modelValue,
+          disabled: props.disabled,
+          onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLSelectElement).value),
+        },
+        slots.default?.(),
+      )
+  },
+})
+
+const ElOptionStub = defineComponent({
+  name: 'ElOption',
+  props: ['label', 'value'],
+  setup(props) {
+    return () => h('option', { value: props.value }, props.label)
   },
 })
 
@@ -118,6 +152,8 @@ function mountDialog(modelValue = true) {
       stubs: {
         ElInput: ElInputStub,
         ElInputNumber: ElInputNumberStub,
+        ElSelect: ElSelectStub,
+        ElOption: ElOptionStub,
         ElSwitch: ElSwitchStub,
         ElButton: ElButtonStub,
         ElDialog: ElDialogStub,
@@ -187,7 +223,8 @@ describe('AddClusterMemberDialog', () => {
     await inputByPlaceholder(wrapper, '198.51.100.11').setValue('198.51.100.11')
     await inputByPlaceholder(wrapper, 'Detect from the host hostname').setValue('node-c')
     await inputByPlaceholder(wrapper, 'Defaults to node_access.ssh_user from the server config.').setValue('node-admin')
-    await inputByPlaceholder(wrapper, '/srv/incus').setValue('/srv/incus')
+    await wrapper.find('select').setValue('/var/lib/incus')
+    await inputByPlaceholder(wrapper, 'Subdirectory').setValue('pool')
 
     await buttonByText(wrapper, 'Add node').trigger('click')
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -200,7 +237,7 @@ describe('AddClusterMemberDialog', () => {
       install_incus: true,
       install_vms: true,
       ignore_host_key: true,
-      storage_source: '/srv/incus',
+      storage_source: '/var/lib/incus/pool',
     })
     expect(wrapper.emitted('added')).toHaveLength(1)
     expect(wrapper.text()).toContain('node-c is online')
@@ -304,7 +341,7 @@ describe('AddClusterMemberDialog', () => {
     expect(api.bootstrapAgent).toHaveBeenCalledWith('agent-1', {
       mode: 'join',
       address: '198.51.100.11',
-      storage_source: '/srv/incus',
+      storage_source: '/var/lib/incus/incus',
       install_mode: 'existing',
     })
     expect(wrapper.emitted('added')).toHaveLength(1)

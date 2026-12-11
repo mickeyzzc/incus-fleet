@@ -53,6 +53,10 @@ All notable changes to this project are documented here. The format follows
 - Agent telemetry and log shipping stay off by default. Installing `vmlogs`
   enables log search; installing `vm` and approving `metrics.remote_write_url`
   switches the remote-write target at runtime.
+- Cluster joins validate `storage_source` against `storage.allowed_host_paths`
+  (the same allowlist as disk and pool sources). The Web UI offers approved
+  roots instead of free text, and the legacy `/srv/incus` default requires the
+  operator to allow it.
 
 ### Fixed
 
