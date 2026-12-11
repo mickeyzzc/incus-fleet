@@ -1,10 +1,12 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { api } from '@/api'
 import type { PluginCatalogEntry } from '@/api/types'
+import { clusterResources } from '@/test/fixtures'
 import PluginInstallWizard from './PluginInstallWizard.vue'
 
 const DialogStub = defineComponent({
@@ -65,7 +67,10 @@ function button(wrapper: ReturnType<typeof mount>, text: string) {
 }
 
 describe('PluginInstallWizard', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(api.getResources).mockResolvedValue(clusterResources())
+  })
 
   it('shows three steps with one decision each', async () => {
     const wrapper = await render()
@@ -187,8 +192,47 @@ describe('PluginInstallWizard', () => {
     expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({
       id: 'vm',
       lan_access: true,
-      lan_listen_ip: '192.0.2.21',
+      lan_listen_ip: '192.0.2.10',
       lan_port: 9428,
+    })
+  })
+
+  it('offers member-owned addresses for LAN exposure', async () => {
+    vi.mocked(api.getResources).mockResolvedValue(
+      clusterResources({
+        proxy_members: [
+          { name: 'node-1', addresses: ['192.0.2.10'] },
+          { name: 'node-2', addresses: ['198.51.100.20'] },
+        ],
+      }),
+    )
+    const wrapper = await render(
+      catalog({ port: 9428 }),
+      'vm',
+      [{
+        name: 'c1',
+        display_name: 'c1',
+        online: true,
+        endpoint: 'https://192.0.2.21:8443',
+        members: [
+          { name: 'node-1', status: 'Online' },
+          { name: 'node-2', status: 'Online' },
+        ],
+      }],
+    )
+    await flushPromises()
+    wrapper.findAllComponents({ name: 'ElSelect' })[2]?.vm.$emit('update:modelValue', 'node-2')
+    await flushPromises()
+    await button(wrapper, 'Next').trigger('click')
+    await wrapper.find('.wizard-lan input[type="checkbox"]').setValue(true)
+    await button(wrapper, 'Next').trigger('click')
+    await wrapper.find('.wizard-accept input').setValue(true)
+    await button(wrapper, 'Install').trigger('click')
+
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({
+      lan_access: true,
+      lan_listen_ip: '198.51.100.20',
+      member: 'node-2',
     })
   })
 
