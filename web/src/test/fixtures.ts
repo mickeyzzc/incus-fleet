@@ -160,6 +160,8 @@ export function clusterResources(overrides: Partial<ClusterResources> = {}): Clu
         locations: [],
         total: 1_000_000_000_000,
         used: 250_000_000_000,
+        quota_supported: false,
+        quota_reason: 'dir driver has no quota engine',
       },
     ],
     host_path_roots: ['/var/lib/incus'],

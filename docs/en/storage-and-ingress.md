@@ -57,6 +57,21 @@ The delivery path is the existing notification wiring: install the **bell**
 plugin, or point `notifications.sink_url` at any webhook that accepts fleet
 events. The same thresholds drive the colour of the storage bars in the cluster
 overview, so the UI and the alerts never disagree.
+## Per-instance quota decision (#51)
+
+The existing pools stay on the `dir` driver. Enabling ext4 project quotas on the
+1.7T volume needs a maintenance window (`tune2fs` + remount) and only turns the
+recorded root size into a quota; it does not protect a guest that writes through
+a bind mount or a second disk. For the test platform, the chosen trade-off is:
+
+- keep `dir` and treat `size` as advisory;
+- rely on the 80% / 90% capacity alerts and the VictoriaLogs app-level cap;
+- when a future pool needs hard per-instance limits, create it as `lvm`
+  (thin) or `zfs`, where Incus enforces `size`;
+- the API reports `quota_supported` and `quota_reason` per pool, and the UI
+  shows the same flag on the storage table and the instance form.
+
+No online migration of the current pools is planned.
 
 ## Ingress: current model
 
