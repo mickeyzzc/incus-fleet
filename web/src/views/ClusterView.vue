@@ -965,6 +965,18 @@ function openNodeUpgrade(member: ClusterMember): void {
                 <span v-else class="muted">{{ formatBytes(row.used) }}</span>
               </template>
             </el-table-column>
+            <el-table-column :label="t('cluster.quota')" width="120">
+              <template #default="{ row }">
+                <el-tag
+                  size="small"
+                  effect="plain"
+                  :type="row.quota_supported ? 'success' : 'warning'"
+                  :title="row.quota_reason"
+                >
+                  {{ row.quota_supported ? t('cluster.quotaYes') : t('cluster.quotaNo') }}
+                </el-tag>
+              </template>
+            </el-table-column>
             <el-table-column :label="t('cluster.usedBy')" width="110">
               <template #default="{ row }">
                 {{ t('cluster.usedByCount', { count: row.used_by.length }) }}

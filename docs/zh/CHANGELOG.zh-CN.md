@@ -54,6 +54,8 @@
 - VictoriaLogs 安装会把 HTTP Basic 认证（`fleet` + 随机密码）写入
   `oci.entrypoint`；Fleet UI、日志检索代理与健康检查会从实例读回凭据，未认证的
   局域网请求会被拒绝。
+- 存储池返回 `quota_supported` / `quota_reason`；实例表单与存储表改用该标志，
+  不再按驱动猜测，并记录了 dir 存储池的配额决策。
 - 加入集群时会按 `storage.allowed_host_paths` 校验 `storage_source`（与磁盘、存储池
   source 相同的白名单）。Web UI 改为选择批准的根目录而不是自由填写，旧的
   `/srv/incus` 默认值需要运维显式加入白名单。

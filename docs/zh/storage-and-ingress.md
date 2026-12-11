@@ -50,6 +50,20 @@
 投递复用现有通知接线：安装 **bell** 插件，或把 `notifications.sink_url` 指向任意
 接收 Fleet 事件的 webhook。集群概览里的存储条也读取同一组阈值，保证 UI 与告警
 口径一致。
+## 每实例配额决策（#51）
+
+现有存储池继续使用 `dir` 驱动。要在 1.7T 卷上启用 ext4 project quota，需要
+`tune2fs` + remount 的维护窗口，而且只能把记录的根盘大小变成配额，挡不住通过
+绑定挂载或第二块磁盘写入的实例。测试平台选择的取舍是：
+
+- 保留 `dir`，把 `size` 当作提示值；
+- 依靠 80% / 90% 容量告警和 VictoriaLogs 的应用层上限；
+- 将来需要硬性每实例限制时，新建 `lvm`（thin）或 `zfs` 池，由 Incus 强制执行
+  `size`；
+- API 为每个池返回 `quota_supported` 与 `quota_reason`，UI 在存储表和实例表单
+  中显示同一标志。
+
+不计划对现有池做在线迁移。
 
 ## 统一入口：现状
 

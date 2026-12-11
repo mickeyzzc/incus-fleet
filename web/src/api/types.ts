@@ -173,6 +173,10 @@ export interface StoragePoolResource {
   locations: string[]
   total: number
   used: number
+  /** Whether the driver can enforce a per-instance disk size. */
+  quota_supported?: boolean
+  /** Why quotas are unavailable, when supported is false. */
+  quota_reason?: string
 }
 
 /** Network details reported by a cluster. */
