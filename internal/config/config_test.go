@@ -823,6 +823,45 @@ func TestProxyListenPolicyDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+func TestStorageThresholdDefaultsAndValidation(t *testing.T) {
+	cfg := minimalConfig()
+	cfg.applyDefaults()
+	if cfg.Storage.WarnPercent != 80 || cfg.Storage.CriticalPercent != 90 {
+		t.Fatalf("threshold defaults = %d/%d", cfg.Storage.WarnPercent, cfg.Storage.CriticalPercent)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate(defaults) error = %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		warn     int
+		critical int
+		ok       bool
+	}{
+		{name: "ordered", warn: 70, critical: 85, ok: true},
+		{name: "equal", warn: 80, critical: 80},
+		{name: "inverted", warn: 90, critical: 80},
+		{name: "negative warn", warn: -1, critical: 90},
+		{name: "critical over", warn: 80, critical: 101},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := minimalConfig()
+			cfg.applyDefaults()
+			cfg.Storage.WarnPercent = tc.warn
+			cfg.Storage.CriticalPercent = tc.critical
+			err := cfg.Validate()
+			if tc.ok && err != nil {
+				t.Fatalf("Validate() error = %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("Validate() expected an error")
+			}
+		})
+	}
+}
+
 func TestProxyListenPolicyEnv(t *testing.T) {
 	path, _, _, _ := validConfig(t)
 	t.Setenv("INCUS_FLEET_AUTH_TOKEN", "")
@@ -877,5 +916,19 @@ func TestPluginPinnedImagesEnv(t *testing.T) {
 	}
 	if cfg.Plugins.PinnedImages["vm-oci"] == "" {
 		t.Fatalf("pinned images = %#v", cfg.Plugins.PinnedImages)
+	}
+}
+
+func TestStorageThresholdEnv(t *testing.T) {
+	path, _, _, _ := validConfig(t)
+	t.Setenv("INCUS_FLEET_AUTH_TOKEN", "")
+	t.Setenv("INCUS_FLEET_STORAGE_WARN_PERCENT", "75")
+	t.Setenv("INCUS_FLEET_STORAGE_CRITICAL_PERCENT", "88")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Storage.WarnPercent != 75 || cfg.Storage.CriticalPercent != 88 {
+		t.Fatalf("thresholds = %d/%d", cfg.Storage.WarnPercent, cfg.Storage.CriticalPercent)
 	}
 }

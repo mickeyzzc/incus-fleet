@@ -35,6 +35,11 @@ type Service struct {
 	// /proc listener conflict check for that host only.
 	localMember string
 
+	// storageWarnPercent and storageCriticalPercent are the usage levels the
+	// UI marks and the storage alert watcher emits events for.
+	storageWarnPercent     int
+	storageCriticalPercent int
+
 	// dial opens a TCP connection to a SPICE listener. Tests replace it to
 	// point at an ephemeral listener; production uses net.DialTimeout.
 	dial func(addr string, timeout time.Duration) (net.Conn, error)
@@ -95,12 +100,27 @@ func WithLocalMember(member string) Option {
 	return func(s *Service) { s.localMember = strings.TrimSpace(member) }
 }
 
+// WithStorageThresholds sets the warning and critical usage percentages
+// reported with the cluster resources (defaults 80 and 90).
+func WithStorageThresholds(warnPercent, criticalPercent int) Option {
+	return func(s *Service) {
+		if warnPercent > 0 && warnPercent < 100 {
+			s.storageWarnPercent = warnPercent
+		}
+		if criticalPercent > 0 && criticalPercent <= 100 {
+			s.storageCriticalPercent = criticalPercent
+		}
+	}
+}
+
 // New creates an instance inventory service.
 func New(manager *clusters.Manager, opts ...Option) *Service {
 	s := &Service{
-		clusters:           manager,
-		allowedHostPaths:   normalizeHostPaths(nil),
-		proxyReservedPorts: append([]int{}, defaultProxyReservedPorts...),
+		clusters:               manager,
+		allowedHostPaths:       normalizeHostPaths(nil),
+		proxyReservedPorts:     append([]int{}, defaultProxyReservedPorts...),
+		storageWarnPercent:     80,
+		storageCriticalPercent: 90,
 		dial: func(addr string, timeout time.Duration) (net.Conn, error) {
 			return net.DialTimeout("tcp", addr, timeout)
 		},

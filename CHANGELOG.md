@@ -60,6 +60,11 @@ All notable changes to this project are documented here. The format follows
 - Plugin images can be pinned to an Incus fingerprint through
   `plugins.pinned_images` (built-ins) or `artifact.image.digest` (packages). A
   mismatching alias fails the install unless `image.digest` is approved.
+- Storage pools are checked every five minutes; crossing
+  `storage.warn_percent` (80) or `storage.critical_percent` (90) publishes one
+  `storage.threshold` event through `notifications.sink_url`, and dropping
+  below the warning level publishes a recovery. The storage bars use the same
+  thresholds.
 - Cluster joins validate `storage_source` against `storage.allowed_host_paths`
   (the same allowlist as disk and pool sources). The Web UI offers approved
   roots instead of free text, and the legacy `/srv/incus` default requires the

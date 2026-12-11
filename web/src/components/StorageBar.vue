@@ -8,6 +8,10 @@ const props = defineProps<{
   used: number
   total: number
   pool?: string
+  /** Warning percentage; defaults to the fleet-wide 80%. */
+  warnPercent?: number
+  /** Critical percentage; defaults to the fleet-wide 90%. */
+  criticalPercent?: number
 }>()
 
 const { t } = useI18n()
@@ -21,10 +25,10 @@ const percentage = computed(() => {
 })
 
 const status = computed<'success' | 'warning' | 'exception'>(() => {
-  if (percentage.value >= 90) {
+  if (percentage.value >= (props.criticalPercent ?? 90)) {
     return 'exception'
   }
-  if (percentage.value >= 75) {
+  if (percentage.value >= (props.warnPercent ?? 80)) {
     return 'warning'
   }
 

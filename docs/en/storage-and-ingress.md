@@ -44,6 +44,19 @@ free text (#47):
 Loopback listens stay allowed (they are not reachable from the LAN), and a
 standalone, non-clustered Incus cannot be checked for ownership, so it keeps the
 wildcard and reserved-port guards only.
+## Storage capacity alerts
+
+Every cluster's pools are re-read every five minutes and compared with
+`storage.warn_percent` (default 80) and `storage.critical_percent` (default
+90; env `INCUS_FLEET_STORAGE_WARN_PERCENT` / `..._CRITICAL_PERCENT`). Crossing a
+level publishes one `storage.threshold` event per cluster/pool; dropping back
+below the warning level publishes the recovery event. The state is remembered in
+memory, so a steady 91% pool does not spam the sink.
+
+The delivery path is the existing notification wiring: install the **bell**
+plugin, or point `notifications.sink_url` at any webhook that accepts fleet
+events. The same thresholds drive the colour of the storage bars in the cluster
+overview, so the UI and the alerts never disagree.
 
 ## Ingress: current model
 

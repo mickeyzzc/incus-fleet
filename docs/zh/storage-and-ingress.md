@@ -39,6 +39,17 @@
 
 回环地址仍然允许（局域网不可达）；非集群的独立 Incus 无法核验地址归属，
 只保留通配地址与保留端口两道限制。
+## 存储容量告警
+
+每五分钟重新读取各集群的存储池，并与 `storage.warn_percent`（默认 80）和
+`storage.critical_percent`（默认 90；环境变量 `INCUS_FLEET_STORAGE_WARN_PERCENT` /
+`..._CRITICAL_PERCENT`）比较。跨越阈值时按「集群/存储池」发布一次
+`storage.threshold` 事件，降回警告线以下时发布恢复事件。状态只保存在内存中，
+因此稳定在 91% 的池不会反复打扰通知通道。
+
+投递复用现有通知接线：安装 **bell** 插件，或把 `notifications.sink_url` 指向任意
+接收 Fleet 事件的 webhook。集群概览里的存储条也读取同一组阈值，保证 UI 与告警
+口径一致。
 
 ## 统一入口：现状
 
