@@ -46,8 +46,9 @@ plugins:
 密码每次安装随机生成（`-httpAuth.username` / `-httpAuth.password`）。Fleet UI 与
 `GET /api/v1/logs/query` 会从实例 entrypoint 读取凭据并代为认证。局域网客户端
 直连时需要带 `-u fleet:<密码>`，密码可通过
-`incus config get fleet-vmlogs oci.entrypoint` 查看。未认证请求会被拒绝，从而关闭
-“局域网内任何设备都能读日志”的口子。旧安装不会自动变化，需手动更新 entrypoint。
+`incus config get fleet-vmlogs oci.entrypoint` 查看。查询、UI 与删除接口会拒绝
+未认证请求，从而关闭“局域网内任何设备都能读日志”的口子；`/health` 保持开放供
+探针使用。旧安装不会自动变化，需手动更新 entrypoint。
 
 ## 安装时发生了什么
 
