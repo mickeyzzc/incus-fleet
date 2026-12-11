@@ -16,9 +16,12 @@ Status: design record, 2026-12-10. Tracked work lives in issues #46-#52.
 device sources and instance disk sources. Symlinks are resolved before the check.
 Relative values remain volume names.
 
+The same allowlist governs the storage source sent when a cluster member
+joins: the join dialog offers only approved roots, and the legacy default
+`/srv/incus` is accepted only when the operator adds it to the allowlist.
+
 Remaining storage work:
 
-- #46 cluster join `storage_source` still bypasses the allowlist;
 - #49 capacity alerts at 80% / 90%;
 - #50 pin OCI images by digest;
 - #51 a real per-instance quota strategy (project quotas or LVM thin).

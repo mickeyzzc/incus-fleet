@@ -10,6 +10,7 @@ import type {
   ClusterMemberJoinResult,
 } from '@/api/types'
 import { api } from '@/api'
+import { useInstancesStore } from '@/stores/instances'
 import { errorMessage } from '@/utils/errors'
 import { formatDateTime } from '@/utils/format'
 
@@ -24,6 +25,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const instances = useInstancesStore()
 
 const visible = computed({
   get: () => props.modelValue,
@@ -77,9 +79,34 @@ const form = reactive({
   install_incus: true,
   install_vms: true,
   ignore_host_key: true,
-  storage_source: '/srv/incus',
   incus_repo: '',
   incus_repo_key: '',
+})
+
+const storageRoot = ref('')
+const storageSubdir = ref('incus')
+const hostPathRoots = computed(() => instances.resources(props.cluster)?.host_path_roots ?? [])
+
+/** Compose the storage source from an approved root and a subdirectory. */
+function effectiveStorageSource(): string {
+  const root = storageRoot.value.trim().replace(/\/+$/, '')
+  if (!root) {
+    return ''
+  }
+  const sub = storageSubdir.value.trim().replace(/^\/+/, '')
+  if (!sub) {
+    return root
+  }
+  if (sub.split('/').includes('..')) {
+    return ''
+  }
+  return root + '/' + sub
+}
+
+watch(hostPathRoots, (roots) => {
+  if (!storageRoot.value && roots.length > 0) {
+    storageRoot.value = roots[0] ?? ''
+  }
 })
 
 watch(
@@ -111,9 +138,11 @@ watch(
     form.install_incus = true
     form.install_vms = true
     form.ignore_host_key = true
-    form.storage_source = '/srv/incus'
     form.incus_repo = ''
     form.incus_repo_key = ''
+    storageRoot.value = hostPathRoots.value[0] ?? ''
+    storageSubdir.value = 'incus'
+    void instances.fetchResources(props.cluster)
   },
   { immediate: true },
 )
@@ -204,7 +233,7 @@ async function bootstrapWithAgent(): Promise<void> {
     const bootstrapped = await api.bootstrapAgent(agent.value.id, {
       mode: 'join',
       address: form.address.trim(),
-      storage_source: form.storage_source.trim() || undefined,
+      storage_source: effectiveStorageSource() || undefined,
       install_mode: agentInstallIncus.value ? 'package' : 'existing',
       version_pin: agentVersionPin.value.trim() || undefined,
     })
@@ -266,8 +295,8 @@ async function submit(): Promise<void> {
   if (form.sudo_password) {
     request.sudo_password = form.sudo_password
   }
-  if (form.storage_source.trim()) {
-    request.storage_source = form.storage_source.trim()
+  if (effectiveStorageSource()) {
+    request.storage_source = effectiveStorageSource()
   }
   if (form.incus_repo.trim()) {
     request.incus_repo = form.incus_repo.trim()
@@ -424,8 +453,18 @@ function close(): void {
           </div>
           <div class="field">
             <label>{{ t('cluster.addNodeStorageSource') }}</label>
-            <el-input v-model="form.storage_source" placeholder="/srv/incus" />
+            <div class="source-grid">
+              <el-select v-model="storageRoot" :placeholder="t('cluster.addNodeStorageRoot')">
+                <el-option v-for="root in hostPathRoots" :key="root" :label="root" :value="root" />
+              </el-select>
+              <el-input
+                v-model="storageSubdir"
+                :disabled="!storageRoot"
+                :placeholder="t('cluster.addNodeStorageSubdir')"
+              />
+            </div>
             <span class="hint">{{ t('cluster.addNodeStorageSourceHint') }}</span>
+            <p v-if="effectiveStorageSource()" class="hint mono">{{ effectiveStorageSource() }}</p>
           </div>
           <div class="field">
             <label>{{ t('cluster.agentVersionPin') }}</label>
@@ -501,8 +540,18 @@ function close(): void {
 
           <div class="field">
             <label>{{ t('cluster.addNodeStorageSource') }}</label>
-            <el-input v-model="form.storage_source" placeholder="/srv/incus" />
+            <div class="source-grid">
+              <el-select v-model="storageRoot" :placeholder="t('cluster.addNodeStorageRoot')">
+                <el-option v-for="root in hostPathRoots" :key="root" :label="root" :value="root" />
+              </el-select>
+              <el-input
+                v-model="storageSubdir"
+                :disabled="!storageRoot"
+                :placeholder="t('cluster.addNodeStorageSubdir')"
+              />
+            </div>
             <span class="hint">{{ t('cluster.addNodeStorageSourceHint') }}</span>
+            <p v-if="effectiveStorageSource()" class="hint mono">{{ effectiveStorageSource() }}</p>
           </div>
         </section>
 
@@ -570,6 +619,16 @@ function close(): void {
 <style scoped>
 .join-alert {
   margin-bottom: 14px;
+}
+
+.source-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mono {
+  font-family: var(--fleet-mono, ui-monospace, monospace);
 }
 
 .join-form {

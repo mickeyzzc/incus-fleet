@@ -463,7 +463,10 @@ export default {
     addNodeIgnoreHostKey: 'Skip SSH host key verification',
     addNodeIgnoreHostKeyHint: 'Only for a node whose SSH host key is not in known_hosts yet.',
     addNodeStorageSource: 'Storage source',
-    addNodeStorageSourceHint: 'Directory source for the local storage pool on this member.',
+    addNodeStorageRoot: 'Approved root',
+    addNodeStorageSubdir: 'Subdirectory',
+    addNodeStorageSourceHint:
+      'Directory source for the local storage pool on this member. Only roots approved in storage.allowed_host_paths are offered.',
     addNodeAdvanced: 'Advanced',
     addNodeRepo: 'Incus repository',
     addNodeRepoPlaceholder: 'Default: Zabbly Incus 7.0',

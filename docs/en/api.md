@@ -346,7 +346,8 @@ submits the Incus join request through the host's local socket, and waits for th
   The installed version must match the cluster's Incus version.
 - `ignore_host_key` skips SSH host key verification for a node that is not in `known_hosts` yet.
 - `storage_source` fills the per-member `storage-pool/default/source` value; it defaults to
-  `/srv/incus`.
+  `/srv/incus`, which is only accepted when it is inside `storage.allowed_host_paths`
+  (the same allowlist as disk and pool sources).
 
 `201` returns the joined member and the provisioning steps:
 

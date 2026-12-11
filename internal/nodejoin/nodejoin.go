@@ -29,6 +29,7 @@ import (
 
 	"github.com/mickeyzzc/incus-fleet/internal/clusters"
 	"github.com/mickeyzzc/incus-fleet/internal/config"
+	"github.com/mickeyzzc/incus-fleet/internal/hostpath"
 	"github.com/mickeyzzc/incus-fleet/internal/nodenet"
 	"github.com/mickeyzzc/incus-fleet/internal/remote"
 )
@@ -46,7 +47,9 @@ const (
 	// DefaultIncusKey is the signing key for DefaultIncusRepo.
 	DefaultIncusKey = "https://pkgs.zabbly.com/key.asc"
 	// DefaultStorageSource is the per-member source path for a directory
-	// storage pool. Existing lab nodes use the same path.
+	// storage pool. Existing lab nodes use the same path. It predates the
+	// host path allowlist: a join only accepts it when
+	// storage.allowed_host_paths includes /srv/incus.
 	DefaultStorageSource = "/srv/incus"
 	// clusterHTTPSPort is the Incus API port used for member addresses.
 	clusterHTTPSPort = "8443"
@@ -121,6 +124,11 @@ func WithReadyTimeout(timeout time.Duration) Option {
 	return func(s *Service) { s.readyTimeout = timeout }
 }
 
+// WithAllowedHostPaths bounds the storage source to approved host path roots.
+func WithAllowedHostPaths(paths []string) Option {
+	return func(s *Service) { s.allowedHostPaths = hostpath.Normalize(paths) }
+}
+
 // Service joins nodes to clusters.
 type Service struct {
 	clusters     *clusters.Manager
@@ -131,6 +139,8 @@ type Service struct {
 	waitTimeout  time.Duration
 	waitInterval time.Duration
 	readyTimeout time.Duration
+
+	allowedHostPaths []string
 }
 
 // New builds a node join service.
@@ -140,14 +150,15 @@ func New(manager *clusters.Manager, access config.NodeAccess, logger *slog.Logge
 	}
 
 	service := &Service{
-		clusters:     manager,
-		access:       access,
-		logger:       logger,
-		dialer:       remote.SSHDialer{},
-		fetch:        httpFetch,
-		waitTimeout:  2 * time.Minute,
-		waitInterval: 3 * time.Second,
-		readyTimeout: 30 * time.Second,
+		clusters:         manager,
+		access:           access,
+		logger:           logger,
+		dialer:           remote.SSHDialer{},
+		fetch:            httpFetch,
+		waitTimeout:      2 * time.Minute,
+		waitInterval:     3 * time.Second,
+		readyTimeout:     30 * time.Second,
+		allowedHostPaths: append([]string(nil), hostpath.DefaultRoots...),
 	}
 
 	for _, opt := range opts {
@@ -393,6 +404,11 @@ func (s *Service) normalizeRequest(req Request) (Request, error) {
 		}
 	} else {
 		req.StorageSource = DefaultStorageSource
+	}
+	// The effective source is checked, default included: fleet creates this
+	// directory on the joining host, so it must sit under an allowed root.
+	if err := hostpath.Validate(s.allowedHostPaths, "storage_source", req.StorageSource); err != nil {
+		return Request{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 
 	if req.IncusRepo == "" {

@@ -179,7 +179,8 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger, opts ...O
 		nodeOptions = append(nodeOptions, nodeaccess.WithLocalMember(cfg.LocalMember))
 	}
 	nodeAccess := nodeaccess.New(manager, localNodeNet, cfg.NodeAccess, nodeOptions...)
-	nodeJoin := nodejoin.New(manager, cfg.NodeAccess, logger)
+	nodeJoin := nodejoin.New(manager, cfg.NodeAccess, logger,
+		nodejoin.WithAllowedHostPaths(cfg.Storage.AllowedHostPaths))
 	guestAgent := guestagent.New(manager, cfg.NodeAccess, logger)
 	overlayService := overlay.New(&overlay.ClusterResolver{Manager: manager}, nodeAccess, st)
 	var authenticator *auth.Authenticator
