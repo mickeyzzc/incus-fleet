@@ -47,8 +47,15 @@ const form = reactive({
 const selected = computed(() => props.catalog.find((entry) => entry.id === chosenId.value))
 const deploysInstance = computed(() => Boolean(selected.value?.image))
 const members = computed(() => props.clusters.find((item) => item.name === form.cluster)?.members ?? [])
-/** Host addresses already known for the chosen cluster (its Incus endpoint). */
+/** Host addresses the chosen member (or any member) can bind a proxy to. */
 const lanIpOptions = computed(() => {
+  const members = instances.resources(form.cluster)?.proxy_members ?? []
+  const chosen = form.member ? members.filter((member) => member.name === form.member) : members
+  const addresses = [...new Set(chosen.flatMap((member) => member.addresses).filter(Boolean))]
+  if (addresses.length > 0) {
+    return addresses
+  }
+  // Older backends do not send proxy_members; keep the cluster endpoint host.
   const endpoint = props.clusters.find((item) => item.name === form.cluster)?.endpoint ?? ''
   try {
     const host = new URL(endpoint).hostname
@@ -113,6 +120,11 @@ watch(() => form.cluster, (cluster) => {
   form.lanIp = lanIpOptions.value[0] ?? ''
   if (cluster) {
     void instances.fetchResources(cluster)
+  }
+})
+watch(lanIpOptions, (options) => {
+  if (!options.includes(form.lanIp)) {
+    form.lanIp = options[0] ?? ''
   }
 })
 
