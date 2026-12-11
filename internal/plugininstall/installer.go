@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,8 +108,12 @@ type Request struct {
 	MountPoint     string            `json:"mount_point,omitempty"`
 	StoragePool    string            `json:"storage_pool,omitempty"`
 	// Config is merged into the instance at creation time. The vmlogs install
-	// uses it to write an OCI entrypoint carrying service auth flags.
+	// uses it to carry the base OCI entrypoint.
 	Config map[string]string `json:"config,omitempty"`
+	// ServiceAuthUser asks the installer to generate a random password at
+	// creation time and append basic-auth flags to the entrypoint. The secret
+	// only exists in the instance config, never in the durable task plan.
+	ServiceAuthUser string `json:"service_auth_user,omitempty"`
 	// LANAccess asks the installer to expose the service on a host address so
 	// clients outside the Incus bridge (the 192.168.6x LAN) can reach it.
 	LANAccess              bool              `json:"lan_access,omitempty"`
@@ -648,13 +653,17 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 			return errors.New("instance service is not configured")
 		}
 		cp.Instance = firstNonEmpty(req.Instance, "fleet-"+req.PluginID)
+		config, err := instanceConfigWithAuth(req)
+		if err != nil {
+			return err
+		}
 		create := instances.CreateRequest{
 			Name: cp.Instance, Type: "container", Image: cp.Image,
 			CPU: firstNonEmpty(req.CPU, "2"), Memory: firstNonEmpty(req.Memory, "2GiB"),
 			RootDiskSize: firstNonEmpty(req.Disk, "20GiB"), StoragePool: firstNonEmpty(req.StoragePool, "default"),
 			Network: firstNonEmpty(req.Network, req.Manifest.Install.Defaults.Network, "incusbr0"),
 			Member:  cp.Member, Start: boolPtr(true),
-			Config: req.Config,
+			Config: config,
 		}
 		if cp.Volume != "" {
 			create.Disks = []instances.DiskSpec{{
@@ -877,12 +886,14 @@ func (i *Installer) waitHealthyAt(ctx context.Context, req *Request, cp *checkpo
 	if req.ConnectOnly {
 		return strings.TrimRight(req.Upstream, "/"), nil
 	}
+	authUser, authPassword := "", ""
 	upstream := req.Upstream
 	if upstream == "" && i.cfg.Instances != nil {
 		detail, err := i.cfg.Instances.Get(cp.Cluster, cp.Instance)
 		if err != nil {
 			return "", fmt.Errorf("read instance address: %w", err)
 		}
+		authUser, authPassword = EntrypointBasicAuth(detail.Config["oci.entrypoint"])
 		ip := ""
 		for _, address := range detail.IPv4 {
 			if strings.TrimSpace(address) != "" {
@@ -931,8 +942,8 @@ func (i *Installer) waitHealthyAt(ctx context.Context, req *Request, cp *checkpo
 		if err != nil {
 			return "", fmt.Errorf("plugininstall: health request: %w", err)
 		}
-		if username, password := EntrypointBasicAuth(req.Config["oci.entrypoint"]); username != "" {
-			request.SetBasicAuth(username, password)
+		if authUser != "" {
+			request.SetBasicAuth(authUser, authPassword)
 		}
 		resp, err := i.cfg.HTTPClient.Do(request)
 		if err == nil {
@@ -952,6 +963,41 @@ func (i *Installer) waitHealthyAt(ctx context.Context, req *Request, cp *checkpo
 	}
 
 	return "", fmt.Errorf("%w: plugin %s did not become healthy after %d probes (last: %s)", ErrInvalidRequest, req.PluginID, threshold, lastDetail)
+}
+
+// instanceConfigWithAuth copies the base config and, when requested, appends
+// a fresh basic-auth password to the entrypoint. The password is generated
+// here so it never has to be stored in the durable install plan.
+func instanceConfigWithAuth(req *Request) (map[string]string, error) {
+	if len(req.Config) == 0 && req.ServiceAuthUser == "" {
+		return nil, nil
+	}
+	config := make(map[string]string, len(req.Config)+1)
+	for key, value := range req.Config {
+		config[key] = value
+	}
+	base := strings.TrimSpace(config["oci.entrypoint"])
+	if strings.TrimSpace(req.ServiceAuthUser) == "" || base == "" {
+		return config, nil
+	}
+	password, err := randomHex(16)
+	if err != nil {
+		return nil, fmt.Errorf("generate service password: %w", err)
+	}
+	config["oci.entrypoint"] = fmt.Sprintf("%s -httpAuth.username=%s -httpAuth.password=%s",
+		base, strings.TrimSpace(req.ServiceAuthUser), password)
+
+	return config, nil
+}
+
+// randomHex returns n random bytes encoded as hex.
+func randomHex(n int) (string, error) {
+	data := make([]byte, n)
+	if _, err := rand.Read(data); err != nil {
+		return "", err
+	}
+
+	return hex.EncodeToString(data), nil
 }
 
 // EntrypointBasicAuth reads -httpAuth.username/password from an OCI

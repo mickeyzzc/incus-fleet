@@ -131,19 +131,36 @@ const vmlogsAuthUser = "fleet"
 // serviceConfig builds the instance config a catalog service needs at creation
 // time. VictoriaLogs gets basic auth so a LAN client (or the fleet proxy) that
 // does not present credentials is rejected.
-func serviceConfig(item pluginCatalogItem) (map[string]string, error) {
+func serviceConfig(item pluginCatalogItem) map[string]string {
 	if item.ID != "vmlogs" || strings.TrimSpace(item.Entrypoint) == "" {
-		return nil, nil
+		return nil
+	}
+
+	return map[string]string{"oci.entrypoint": strings.TrimSpace(item.Entrypoint)}
+}
+
+// withServiceAuth appends a fresh basic-auth password to an entrypoint. The
+// async install path generates the password inside the installer instead, so
+// the secret never reaches the durable task plan.
+func withServiceAuth(config map[string]string, username string) (map[string]string, error) {
+	base := ""
+	if config != nil {
+		base = strings.TrimSpace(config["oci.entrypoint"])
+	}
+	if base == "" || strings.TrimSpace(username) == "" {
+		return config, nil
 	}
 	password, err := randomNonce()
 	if err != nil {
 		return nil, fmt.Errorf("plugin install: generate service password: %w", err)
 	}
+	out := make(map[string]string, len(config)+1)
+	for key, value := range config {
+		out[key] = value
+	}
+	out["oci.entrypoint"] = fmt.Sprintf("%s -httpAuth.username=%s -httpAuth.password=%s", base, username, password)
 
-	return map[string]string{
-		"oci.entrypoint": fmt.Sprintf("%s -httpAuth.username=%s -httpAuth.password=%s",
-			strings.TrimSpace(item.Entrypoint), vmlogsAuthUser, password),
-	}, nil
+	return out, nil
 }
 
 type pluginInstallRequest struct {
@@ -480,9 +497,12 @@ func (a *API) provisionPlugin(
 		return "", "", "", "", fmt.Errorf("%w: %v", instances.ErrInvalidRequest, err)
 	}
 
-	createConfig, err := serviceConfig(item)
-	if err != nil {
-		return "", "", "", "", err
+	createConfig := serviceConfig(item)
+	if item.ID == "vmlogs" {
+		createConfig, err = withServiceAuth(createConfig, vmlogsAuthUser)
+		if err != nil {
+			return "", "", "", "", err
+		}
 	}
 
 	start := true

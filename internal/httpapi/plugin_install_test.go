@@ -482,9 +482,13 @@ func TestPluginCatalogPinsImageDigest(t *testing.T) {
 }
 
 func TestServiceConfigAddsVMLogsAuth(t *testing.T) {
-	config, err := serviceConfig(pluginCatalogItem{ID: "vmlogs", Entrypoint: "/victoria-logs-prod"})
+	base := serviceConfig(pluginCatalogItem{ID: "vmlogs", Entrypoint: "/victoria-logs-prod"})
+	if base["oci.entrypoint"] != "/victoria-logs-prod" {
+		t.Fatalf("base entrypoint = %q", base["oci.entrypoint"])
+	}
+	config, err := withServiceAuth(base, "fleet")
 	if err != nil {
-		t.Fatalf("serviceConfig() error = %v", err)
+		t.Fatalf("withServiceAuth() error = %v", err)
 	}
 	entrypoint := config["oci.entrypoint"]
 	if !strings.Contains(entrypoint, "-httpAuth.username=fleet") {
@@ -495,15 +499,15 @@ func TestServiceConfigAddsVMLogsAuth(t *testing.T) {
 		t.Fatalf("auth = %q/%q", username, password)
 	}
 
-	fresh, err := serviceConfig(pluginCatalogItem{ID: "vmlogs", Entrypoint: "/victoria-logs-prod"})
+	fresh, err := withServiceAuth(base, "fleet")
 	if err != nil {
-		t.Fatalf("serviceConfig() error = %v", err)
+		t.Fatalf("withServiceAuth() error = %v", err)
 	}
 	if fresh["oci.entrypoint"] == entrypoint {
 		t.Fatal("expected a fresh password per install")
 	}
 
-	if config, err := serviceConfig(pluginCatalogItem{ID: "vm", Entrypoint: "/victoria-metrics-prod"}); err != nil || config != nil {
-		t.Fatalf("non-vmlogs config = %#v err=%v", config, err)
+	if config := serviceConfig(pluginCatalogItem{ID: "vm", Entrypoint: "/victoria-metrics-prod"}); config != nil {
+		t.Fatalf("non-vmlogs config = %#v", config)
 	}
 }
