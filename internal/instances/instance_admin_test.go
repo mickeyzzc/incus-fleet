@@ -412,7 +412,7 @@ func TestUpdateDeviceProfileDeviceAndValidation(t *testing.T) {
 		"root": {"type": "disk", "path": "/", "pool": "default", "size": "5GiB"},
 		"eth0": {"type": "nic", "network": "incusbr0"},
 		"eth1": {"type": "nic", "network": "incusbr0"},
-		"px":   {"type": "proxy", "listen": "tcp:0.0.0.0:8080", "connect": "tcp:127.0.0.1:80"},
+		"px":   {"type": "proxy", "listen": "tcp:192.0.2.10:18080", "connect": "tcp:127.0.0.1:80"},
 	}
 	svc := newTestService(t, map[string]*incusfake.Server{"c1": srv})
 	ctx := context.Background()
@@ -702,15 +702,15 @@ func TestImageTransfer(t *testing.T) {
 	source.Images = []api.Image{{Fingerprint: "abc123def456", Type: "container"}}
 
 	// Proxy port-forward devices validate listen/connect endpoints.
-	if _, err := svc.AttachDevice(ctx, "c1", "web", DeviceRequest{Name: "web80", Type: "proxy", Listen: "tcp:0.0.0.0:8080", Connect: "tcp:127.0.0.1:80"}); err != nil {
+	if _, err := svc.AttachDevice(ctx, "c1", "web", DeviceRequest{Name: "web80", Type: "proxy", Listen: "tcp:192.0.2.10:18080", Connect: "tcp:127.0.0.1:80"}); err != nil {
 		t.Fatalf("AttachDevice() proxy error = %v", err)
 	}
 	proxy := source.UpdateArgs()[len(source.UpdateArgs())-1].Instance.Devices["web80"]
-	if proxy["type"] != "proxy" || proxy["listen"] != "tcp:0.0.0.0:8080" || proxy["connect"] != "tcp:127.0.0.1:80" {
+	if proxy["type"] != "proxy" || proxy["listen"] != "tcp:192.0.2.10:18080" || proxy["connect"] != "tcp:127.0.0.1:80" {
 		t.Fatalf("proxy device = %#v", proxy)
 	}
 	bad := []DeviceRequest{
-		{Name: "p", Type: "proxy", Listen: "tcp:0.0.0.0:8080"},
+		{Name: "p", Type: "proxy", Listen: "tcp:192.0.2.10:18080"},
 		{Name: "p", Type: "proxy", Connect: "tcp:127.0.0.1:80"},
 		{Name: "p", Type: "proxy", Listen: "http://x:80", Connect: "tcp:127.0.0.1:80"},
 		{Name: "p", Type: "proxy", Listen: "tcp:0.0.0.0:notaport", Connect: "tcp:127.0.0.1:80"},
@@ -723,7 +723,7 @@ func TestImageTransfer(t *testing.T) {
 
 	// An unknown instance surfaces the daemon lookup error.
 	source.InstanceErr = errors.New("missing")
-	if _, err := svc.AttachDevice(ctx, "c1", "web", DeviceRequest{Name: "x", Type: "proxy", Listen: "tcp:0.0.0.0:8443", Connect: "tcp:127.0.0.1:443"}); err == nil {
+	if _, err := svc.AttachDevice(ctx, "c1", "web", DeviceRequest{Name: "x", Type: "proxy", Listen: "tcp:192.0.2.10:18443", Connect: "tcp:127.0.0.1:443"}); err == nil {
 		t.Fatal("AttachDevice() expected instance lookup error")
 	}
 	source.InstanceErr = nil

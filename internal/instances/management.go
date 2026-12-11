@@ -143,6 +143,18 @@ type Resources struct {
 	Networks     []Network     `json:"networks"`
 	// HostPathRoots are the directories host-backed storage may live under.
 	HostPathRoots []string `json:"host_path_roots"`
+	// ProxyVIPs are extra proxy listen addresses the operator allows, and
+	// ProxyReservedPorts are the host ports a proxy device may not bind.
+	ProxyVIPs          []string        `json:"proxy_vips"`
+	ProxyReservedPorts []int           `json:"proxy_reserved_ports"`
+	ProxyMembers       []MemberAddress `json:"proxy_members"`
+}
+
+// MemberAddress lists one cluster member's host addresses usable by a proxy
+// device listen. It is derived from the member API URL.
+type MemberAddress struct {
+	Name      string   `json:"name"`
+	Addresses []string `json:"addresses"`
 }
 
 // Create makes an instance from a local image and waits for the operation.
@@ -786,6 +798,19 @@ func (s *Service) MemberNames(clusterName string) ([]string, error) {
 	return names, nil
 }
 
+// ProxyManagedVIPs returns the operator-managed proxy listen addresses.
+func (s *Service) ProxyManagedVIPs() []string {
+	return append([]string{}, s.proxyManagedVIPs...)
+}
+
+// ProxyReservedPorts returns the host ports a proxy device may not bind.
+func (s *Service) ProxyReservedPorts() []int {
+	out := append([]int{}, s.proxyReservedPorts...)
+	sort.Ints(out)
+
+	return out
+}
+
 // Resources returns storage pools and networks with usage details.
 func (s *Service) Resources(clusterName string) (Resources, error) {
 	client, err := s.client(clusterName)
@@ -799,9 +824,24 @@ func (s *Service) Resources(clusterName string) (Resources, error) {
 	}
 
 	out := Resources{
-		StoragePools:  make([]StoragePool, 0, len(pools)),
-		Networks:      []Network{},
-		HostPathRoots: s.AllowedHostPaths(),
+		StoragePools:       make([]StoragePool, 0, len(pools)),
+		Networks:           []Network{},
+		HostPathRoots:      s.AllowedHostPaths(),
+		ProxyVIPs:          s.ProxyManagedVIPs(),
+		ProxyReservedPorts: s.ProxyReservedPorts(),
+		ProxyMembers:       []MemberAddress{},
+	}
+
+	if members, err := client.GetClusterMembers(); err == nil {
+		for _, member := range members {
+			addresses := memberAddresses(member)
+			if len(addresses) == 0 {
+				continue
+			}
+			out.ProxyMembers = append(out.ProxyMembers, MemberAddress{
+				Name: member.ServerName, Addresses: addresses,
+			})
+		}
 	}
 
 	for _, pool := range pools {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,18 +20,19 @@ var clusterNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // Config is the top-level application configuration.
 type Config struct {
-	Server      Server        `yaml:"server"`
-	Database    Database      `yaml:"database"`
-	NodeAccess  NodeAccess    `yaml:"node_access"`
-	Agent       AgentConfig   `yaml:"agent"`
-	Metrics     MetricsConfig `yaml:"metrics"`
-	HA          HAConfig      `yaml:"ha"`
-	Mesh        MeshConfig    `yaml:"mesh"`
-	Unattended  Unattended    `yaml:"unattended"`
-	Plugins     PluginsConfig `yaml:"plugins"`
-	Storage     StorageConfig `yaml:"storage"`
-	LocalMember string        `yaml:"local_member"`
-	Clusters    []Cluster     `yaml:"clusters"`
+	Server      Server          `yaml:"server"`
+	Database    Database        `yaml:"database"`
+	NodeAccess  NodeAccess      `yaml:"node_access"`
+	Agent       AgentConfig     `yaml:"agent"`
+	Metrics     MetricsConfig   `yaml:"metrics"`
+	HA          HAConfig        `yaml:"ha"`
+	Mesh        MeshConfig      `yaml:"mesh"`
+	Unattended  Unattended      `yaml:"unattended"`
+	Plugins     PluginsConfig   `yaml:"plugins"`
+	Storage     StorageConfig   `yaml:"storage"`
+	Instances   InstancesConfig `yaml:"instances"`
+	LocalMember string          `yaml:"local_member"`
+	Clusters    []Cluster       `yaml:"clusters"`
 }
 
 // StorageConfig bounds where host-backed storage may live. Every absolute host
@@ -38,6 +40,18 @@ type Config struct {
 // these roots, so a typo or a careless paste cannot expose the host root.
 type StorageConfig struct {
 	AllowedHostPaths []string `yaml:"allowed_host_paths"`
+}
+
+// InstancesConfig bounds what proxy devices attached to guests may do on the
+// host. A proxy listen address is reachable from the LAN, so it has to be an
+// address the instance's member actually owns (or an operator-managed VIP),
+// and infrastructure ports stay reserved for the host services.
+type InstancesConfig struct {
+	// ProxyReservedPorts are host ports a proxy device may never listen on.
+	ProxyReservedPorts []int `yaml:"proxy_reserved_ports"`
+	// ProxyManagedVIPs are extra listen addresses the operator owns and
+	// allows, for example a keepalived address.
+	ProxyManagedVIPs []string `yaml:"proxy_managed_vips"`
 }
 
 // Plugin defaults applied by applyDefaults.
@@ -385,6 +399,27 @@ func (c *Config) applyEnv() {
 			}
 		}
 	}
+	if v := os.Getenv("INCUS_FLEET_INSTANCES_PROXY_MANAGED_VIPS"); v != "" {
+		c.Instances.ProxyManagedVIPs = nil
+		for _, part := range strings.Split(v, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				c.Instances.ProxyManagedVIPs = append(c.Instances.ProxyManagedVIPs, trimmed)
+			}
+		}
+	}
+	if v := os.Getenv("INCUS_FLEET_INSTANCES_PROXY_RESERVED_PORTS"); v != "" {
+		c.Instances.ProxyReservedPorts = nil
+		for _, part := range strings.Split(v, ",") {
+			trimmed := strings.TrimSpace(part)
+			if trimmed == "" {
+				continue
+			}
+			port, err := strconv.Atoi(trimmed)
+			if err == nil {
+				c.Instances.ProxyReservedPorts = append(c.Instances.ProxyReservedPorts, port)
+			}
+		}
+	}
 	if v := os.Getenv("INCUS_FLEET_MESH_SECRET"); v != "" {
 		c.Mesh.Secret = v
 	}
@@ -420,6 +455,9 @@ func (c *Config) applyDefaults() {
 	}
 	if len(c.Storage.AllowedHostPaths) == 0 {
 		c.Storage.AllowedHostPaths = []string{"/var/lib/incus"}
+	}
+	if len(c.Instances.ProxyReservedPorts) == 0 {
+		c.Instances.ProxyReservedPorts = []int{22, 53, 67, 68, 80, 443, 8080, 8443, 8444}
 	}
 	if c.Database.Driver == "" {
 		c.Database.Driver = "sqlite"
@@ -560,6 +598,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.NodeAccess.validate(); err != nil {
+		return err
+	}
+	if err := c.Instances.validate(); err != nil {
 		return err
 	}
 	if err := c.Plugins.validate(); err != nil {
@@ -1019,6 +1060,37 @@ func (m MetricsConfig) validate() error {
 			if _, err := url.ParseRequestURI(m.HTTPSD.PublicURL); err != nil {
 				return fmt.Errorf("config: metrics.http_sd.public_url is invalid")
 			}
+		}
+	}
+
+	return nil
+}
+
+// EffectiveProxyReservedPorts returns the reserved proxy ports plus the port
+// the fleet server itself listens on, so an operator changing server.listen
+// does not have to update the proxy policy by hand.
+func (c Config) EffectiveProxyReservedPorts() []int {
+	ports := append([]int{}, c.Instances.ProxyReservedPorts...)
+	if _, portText, err := net.SplitHostPort(c.Server.Listen); err == nil {
+		if port, convErr := strconv.Atoi(portText); convErr == nil && port > 0 {
+			ports = append(ports, port)
+		}
+	}
+
+	return ports
+}
+
+// validate rejects unusable proxy policy values early so a typo does not
+// silently disable the listen guard.
+func (i InstancesConfig) validate() error {
+	for _, port := range i.ProxyReservedPorts {
+		if port < 1 || port > 65535 {
+			return fmt.Errorf("config: instances.proxy_reserved_ports has invalid port %d", port)
+		}
+	}
+	for _, vip := range i.ProxyManagedVIPs {
+		if net.ParseIP(strings.TrimSpace(vip)) == nil {
+			return fmt.Errorf("config: instances.proxy_managed_vips has invalid address %q", vip)
 		}
 	}
 

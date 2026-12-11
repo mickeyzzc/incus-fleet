@@ -26,6 +26,25 @@ Remaining storage work:
 - #50 pin OCI images by digest;
 - #51 a real per-instance quota strategy (project quotas or LVM thin).
 
+## Proxy devices: listen policy
+
+A proxy device's `listen` address is a door on the host, so it is no longer
+free text (#47):
+
+- the host must be a concrete unicast IP; `0.0.0.0` and `::` are refused;
+- the address must belong to the instance's cluster member (taken from the
+  member API URL) or be listed in `instances.proxy_managed_vips`;
+- ports in `instances.proxy_reserved_ports` (default SSH, DNS, DHCP, HTTP,
+  HTTPS, fleet 8080/8443/8444, plus the live `server.listen` port) are refused;
+- a proxy that claims a port already used by another proxy device on the same
+  member is refused, and on the fleet host itself `/proc/net` is checked for
+  existing listeners;
+- the Web UI offers protocol + member address + port instead of a raw string.
+
+Loopback listens stay allowed (they are not reachable from the LAN), and a
+standalone, non-clustered Incus cannot be checked for ownership, so it keeps the
+wildcard and reserved-port guards only.
+
 ## Ingress: current model
 
 Every externally shared service gets its own host `IP:port` proxy device, for

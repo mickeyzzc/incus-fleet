@@ -189,12 +189,24 @@ export interface NetworkResource {
   locations: string[]
 }
 
+/** Host addresses one cluster member can use for a proxy listen. */
+export interface MemberAddresses {
+  name: string
+  addresses: string[]
+}
+
 /** Storage pools and networks for one cluster. */
 export interface ClusterResources {
   storage_pools: StoragePoolResource[]
   networks: NetworkResource[]
   /** Host directories that storage pools and disk devices may use. */
   host_path_roots?: string[]
+  /** Extra listen addresses the operator approves (managed VIPs). */
+  proxy_vips?: string[]
+  /** Host ports a proxy device may not bind. */
+  proxy_reserved_ports?: number[]
+  /** Per-member addresses usable as a proxy listen address. */
+  proxy_members?: MemberAddresses[]
 }
 
 /** Request used to create or update a storage pool. */

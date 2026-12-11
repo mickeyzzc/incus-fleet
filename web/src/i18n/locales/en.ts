@@ -932,7 +932,12 @@ export default {
     nic: 'Network card',
     proxy: 'Port forward',
     listen: 'Listen (host)',
-    listenHint: 'Address and port exposed on the cluster host, e.g. tcp:0.0.0.0:8080.',
+    listenHost: 'Listen address',
+    listenPort: 'Port',
+    listenHint:
+      'Only addresses owned by this instance\'s member (or approved VIPs) are offered. Infrastructure ports are reserved.',
+    portRange: 'Port must be between 1 and 65535.',
+    portReserved: 'Port {port} is reserved for host services.',
     connect: 'Connect (instance)',
     connectHint: 'Address and port inside the instance, e.g. tcp:127.0.0.1:80.',
     source: 'Source (volume or path)',

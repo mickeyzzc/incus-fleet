@@ -53,6 +53,10 @@ All notable changes to this project are documented here. The format follows
 - Agent telemetry and log shipping stay off by default. Installing `vmlogs`
   enables log search; installing `vm` and approving `metrics.remote_write_url`
   switches the remote-write target at runtime.
+- Proxy devices validate the `listen` side: concrete member-owned (or
+  managed-VIP) addresses, reserved infrastructure ports, and conflicts with
+  other proxy devices or local host listeners. The Web UI offers protocol,
+  member address and port instead of free text.
 - Cluster joins validate `storage_source` against `storage.allowed_host_paths`
   (the same allowlist as disk and pool sources). The Web UI offers approved
   roots instead of free text, and the legacy `/srv/incus` default requires the

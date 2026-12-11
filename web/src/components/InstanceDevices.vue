@@ -35,7 +35,9 @@ const form = reactive({
   network: '',
   ipv4: '',
   ipv6: '',
-  listen: '',
+  proxyProto: 'tcp' as 'tcp' | 'udp',
+  proxyHost: '',
+  proxyPort: '',
   connect: '',
 })
 
@@ -43,6 +45,49 @@ const poolVolumes = computed(() =>
   form.pool ? instances.volumes(props.cluster, form.pool) : [],
 )
 const hostPathRoots = computed(() => instances.resources(props.cluster)?.host_path_roots ?? [])
+const proxyMembers = computed(() => instances.resources(props.cluster)?.proxy_members ?? [])
+const proxyVips = computed(() => instances.resources(props.cluster)?.proxy_vips ?? [])
+const proxyReservedPorts = computed(() => instances.resources(props.cluster)?.proxy_reserved_ports ?? [])
+
+/** Host addresses a proxy listen may use for this instance's member. */
+const proxyHostOptions = computed(() => {
+  const location = props.detail?.location ?? ''
+  const members = location
+    ? proxyMembers.value.filter((member) => member.name === location)
+    : proxyMembers.value
+  const hosts = [...members.flatMap((member) => member.addresses), ...proxyVips.value]
+  return [...new Set(hosts.filter(Boolean))]
+})
+
+/** Adds the current value when a legacy device points outside the allowlist. */
+const editProxyHostOptions = computed(() => {
+  const hosts = [...proxyHostOptions.value]
+  if (editForm.proxyHost && !hosts.includes(editForm.proxyHost)) {
+    hosts.unshift(editForm.proxyHost)
+  }
+  return hosts
+})
+
+function parseListen(value: string): { proto: 'tcp' | 'udp'; host: string; port: string } {
+  const trimmed = value.trim()
+  const separator = trimmed.indexOf(':')
+  const proto = separator >= 0 ? trimmed.slice(0, separator) : 'tcp'
+  const rest = trimmed.slice(separator + 1)
+  const portAt = rest.lastIndexOf(':')
+  if (portAt < 0) {
+    return { proto: proto === 'udp' ? 'udp' : 'tcp', host: rest, port: '' }
+  }
+  return {
+    proto: proto === 'udp' ? 'udp' : 'tcp',
+    host: rest.slice(0, portAt).replace(/^\[|\]$/g, ''),
+    port: rest.slice(portAt + 1),
+  }
+}
+
+function composeListen(proto: string, host: string, port: string): string {
+  const formatted = host.includes(':') ? `[${host}]` : host
+  return `${proto}:${formatted}:${port.trim()}`
+}
 
 watch(
   [() => attachOpen.value, () => form.pool],
@@ -66,7 +111,9 @@ const editForm = reactive({
   network: '',
   ipv4: '',
   ipv6: '',
-  listen: '',
+  proxyProto: 'tcp' as 'tcp' | 'udp',
+  proxyHost: '',
+  proxyPort: '',
   connect: '',
 })
 
@@ -145,7 +192,9 @@ watch(attachOpen, (open) => {
   form.network = networks.value[0]?.name ?? ''
   form.ipv4 = ''
   form.ipv6 = ''
-  form.listen = ''
+  form.proxyProto = 'tcp'
+  form.proxyHost = proxyHostOptions.value[0] ?? ''
+  form.proxyPort = ''
   form.connect = ''
 })
 
@@ -177,7 +226,7 @@ function request(): DeviceRequest {
     // quota".
     if (form.size.trim() && !form.source.trim()) payload.size = parseSize(form.size).value
   } else if (form.type === 'proxy') {
-    if (form.listen.trim()) payload.listen = form.listen.trim()
+    payload.listen = composeListen(form.proxyProto, form.proxyHost, form.proxyPort)
     if (form.connect.trim()) payload.connect = form.connect.trim()
   } else {
     if (form.network) payload.network = form.network
@@ -214,8 +263,17 @@ function attachError(): string {
   if (form.type === 'nic' && !form.network) {
     return t('validation.required')
   }
-  if (form.type === 'proxy' && (!form.listen.trim() || !form.connect.trim())) {
-    return t('validation.required')
+  if (form.type === 'proxy') {
+    if (!form.proxyHost.trim() || !form.proxyPort.trim() || !form.connect.trim()) {
+      return t('validation.required')
+    }
+    const port = Number(form.proxyPort)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return t('devices.portRange')
+    }
+    if (proxyReservedPorts.value.includes(port)) {
+      return t('devices.portReserved', { port })
+    }
   }
 
   return ''
@@ -249,7 +307,10 @@ async function openEdit(row: { name: string; device: Record<string, string> }): 
   editForm.network = row.device.network ?? row.device.parent ?? ''
   editForm.ipv4 = row.device['ipv4.address'] ?? ''
   editForm.ipv6 = row.device['ipv6.address'] ?? ''
-  editForm.listen = row.device.listen ?? ''
+  const listen = parseListen(row.device.listen ?? '')
+  editForm.proxyProto = listen.proto
+  editForm.proxyHost = listen.host
+  editForm.proxyPort = listen.port
   editForm.connect = row.device.connect ?? ''
   editOpen.value = true
 }
@@ -278,7 +339,7 @@ function editRequest(): DeviceRequest {
   if (editForm.size.trim() && !editForm.source.trim()) payload.size = parseSize(editForm.size).value
   if (device.type === 'proxy') {
     payload.type = 'proxy'
-    if (editForm.listen.trim()) payload.listen = editForm.listen.trim()
+    payload.listen = composeListen(editForm.proxyProto, editForm.proxyHost, editForm.proxyPort)
     if (editForm.connect.trim()) payload.connect = editForm.connect.trim()
   }
 
@@ -446,7 +507,16 @@ async function detach(name: string): Promise<void> {
 
         <template v-else-if="form.type === 'proxy'">
           <el-form-item :label="t('devices.listen')">
-            <el-input v-model="form.listen" placeholder="tcp:0.0.0.0:8080" />
+            <div class="proxy-listen">
+              <el-select v-model="form.proxyProto" style="width: 88px">
+                <el-option label="TCP" value="tcp" />
+                <el-option label="UDP" value="udp" />
+              </el-select>
+              <el-select v-model="form.proxyHost" :placeholder="t('devices.listenHost')" style="flex: 1">
+                <el-option v-for="host in proxyHostOptions" :key="host" :label="host" :value="host" />
+              </el-select>
+              <el-input v-model="form.proxyPort" :placeholder="t('devices.listenPort')" style="width: 100px" />
+            </div>
             <p class="field-hint">{{ t('devices.listenHint') }}</p>
           </el-form-item>
           <el-form-item :label="t('devices.connect')">
@@ -521,7 +591,17 @@ async function detach(name: string): Promise<void> {
 
         <template v-else-if="editingDevice.type === 'proxy'">
           <el-form-item :label="t('devices.listen')">
-            <el-input v-model="editForm.listen" placeholder="tcp:0.0.0.0:8080" />
+            <div class="proxy-listen">
+              <el-select v-model="editForm.proxyProto" style="width: 88px">
+                <el-option label="TCP" value="tcp" />
+                <el-option label="UDP" value="udp" />
+              </el-select>
+              <el-select v-model="editForm.proxyHost" :placeholder="t('devices.listenHost')" style="flex: 1">
+                <el-option v-for="host in editProxyHostOptions" :key="host" :label="host" :value="host" />
+              </el-select>
+              <el-input v-model="editForm.proxyPort" :placeholder="t('devices.listenPort')" style="width: 100px" />
+            </div>
+            <p class="field-hint">{{ t('devices.listenHint') }}</p>
           </el-form-item>
           <el-form-item :label="t('devices.connect')">
             <el-input v-model="editForm.connect" placeholder="tcp:127.0.0.1:80" />
@@ -581,6 +661,12 @@ async function detach(name: string): Promise<void> {
 .device-panel {
   display: flex;
   flex-direction: column;
+}
+
+.proxy-listen {
+  display: flex;
+  gap: 8px;
+  width: 100%;
 }
 
 .device-config {

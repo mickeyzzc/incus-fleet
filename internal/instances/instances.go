@@ -27,6 +27,14 @@ type Service struct {
 	// storage pool sources. Relative values are volume/network names.
 	allowedHostPaths []string
 
+	// proxyReservedPorts and proxyManagedVIPs bound what proxy devices may
+	// listen on. See validateProxyListen.
+	proxyReservedPorts []int
+	proxyManagedVIPs   []string
+	// localMember is the member this fleet process runs on. It enables the
+	// /proc listener conflict check for that host only.
+	localMember string
+
 	// dial opens a TCP connection to a SPICE listener. Tests replace it to
 	// point at an ephemeral listener; production uses net.DialTimeout.
 	dial func(addr string, timeout time.Duration) (net.Conn, error)
@@ -72,11 +80,27 @@ func WithAllowedHostPaths(paths []string) Option {
 	return func(s *Service) { s.allowedHostPaths = normalizeHostPaths(paths) }
 }
 
+// WithProxyListenPolicy sets the ports a proxy device may never bind and the
+// extra addresses the operator allows (default: the built-in reserved list).
+func WithProxyListenPolicy(reservedPorts []int, managedVIPs []string) Option {
+	return func(s *Service) {
+		s.proxyReservedPorts = append([]int{}, reservedPorts...)
+		s.proxyManagedVIPs = normalizeManagedVIPs(managedVIPs)
+	}
+}
+
+// WithLocalMember names the member this fleet process runs on, enabling the
+// host listener conflict probe. Empty leaves the probe off.
+func WithLocalMember(member string) Option {
+	return func(s *Service) { s.localMember = strings.TrimSpace(member) }
+}
+
 // New creates an instance inventory service.
 func New(manager *clusters.Manager, opts ...Option) *Service {
 	s := &Service{
-		clusters:         manager,
-		allowedHostPaths: normalizeHostPaths(nil),
+		clusters:           manager,
+		allowedHostPaths:   normalizeHostPaths(nil),
+		proxyReservedPorts: append([]int{}, defaultProxyReservedPorts...),
 		dial: func(addr string, timeout time.Duration) (net.Conn, error) {
 			return net.DialTimeout("tcp", addr, timeout)
 		},
@@ -87,6 +111,21 @@ func New(manager *clusters.Manager, opts ...Option) *Service {
 	}
 
 	return s
+}
+
+// normalizeManagedVIPs keeps valid addresses only; config validation rejects
+// bad values earlier, and tests construct the service directly.
+func normalizeManagedVIPs(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			continue
+		}
+		out = append(out, trimmed)
+	}
+
+	return out
 }
 
 // Summary is the list representation of an instance.

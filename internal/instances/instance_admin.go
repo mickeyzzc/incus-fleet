@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -344,6 +343,11 @@ func (s *Service) AttachDevice(ctx context.Context, clusterName, name string, re
 	if err != nil {
 		return Detail{}, err
 	}
+	if device["type"] == "proxy" {
+		if err := s.validateProxyListen(client, clusterName, instance, deviceName, device["listen"]); err != nil {
+			return Detail{}, err
+		}
+	}
 
 	put.Devices[deviceName] = device
 
@@ -512,6 +516,11 @@ func (s *Service) UpdateDevice(ctx context.Context, clusterName, name, deviceNam
 	merged, err := mergeDevice(client, clusterName, device, req)
 	if err != nil {
 		return Detail{}, err
+	}
+	if merged["type"] == "proxy" {
+		if err := s.validateProxyListen(client, clusterName, instance, deviceName, merged["listen"]); err != nil {
+			return Detail{}, err
+		}
 	}
 
 	put.Devices[deviceName] = merged
@@ -725,24 +734,4 @@ func buildDevice(
 	default:
 		return nil, fmt.Errorf("%w: device type must be disk, nic, or proxy", ErrInvalidRequest)
 	}
-}
-
-// validateProxyEndpoint checks a tcp:/udp: proxy endpoint shape.
-func validateProxyEndpoint(field, value string) error {
-	if !strings.HasPrefix(value, "tcp:") && !strings.HasPrefix(value, "udp:") {
-		return fmt.Errorf("%w: proxy %s must use a tcp or udp scheme", ErrInvalidRequest, field)
-	}
-
-	addr := value[strings.Index(value, ":")+1:]
-	host, port, ok := strings.Cut(addr, ":")
-	if !ok || host == "" || port == "" {
-		return fmt.Errorf("%w: proxy %s must be <proto>:<host>:<port>", ErrInvalidRequest, field)
-	}
-
-	number, err := strconv.Atoi(port)
-	if err != nil || number < 1 || number > 65535 {
-		return fmt.Errorf("%w: proxy %s port must be between 1 and 65535", ErrInvalidRequest, field)
-	}
-
-	return nil
 }
