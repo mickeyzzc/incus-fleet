@@ -786,3 +786,58 @@ func TestValidateRejectsBadLogLevelDriverAndNodeMode(t *testing.T) {
 		t.Fatalf("Validate() error = %v, want node_access.mode rejection", err)
 	}
 }
+
+func TestProxyListenPolicyDefaultsAndValidation(t *testing.T) {
+	cfg := minimalConfig()
+	cfg.applyDefaults()
+	if len(cfg.Instances.ProxyReservedPorts) == 0 {
+		t.Fatal("expected default reserved proxy ports")
+	}
+	ports := cfg.EffectiveProxyReservedPorts()
+	foundServer := false
+	foundSSH := false
+	for _, port := range ports {
+		if port == 8080 {
+			foundServer = true
+		}
+		if port == 22 {
+			foundSSH = true
+		}
+	}
+	if !foundServer || !foundSSH {
+		t.Fatalf("effective reserved ports = %#v", ports)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate(defaults) error = %v", err)
+	}
+
+	badPort := cfg
+	badPort.Instances.ProxyReservedPorts = []int{0}
+	if err := badPort.Validate(); err == nil || !strings.Contains(err.Error(), "proxy_reserved_ports") {
+		t.Fatalf("Validate(bad port) error = %v", err)
+	}
+	badVIP := cfg
+	badVIP.Instances.ProxyManagedVIPs = []string{"not-an-ip"}
+	if err := badVIP.Validate(); err == nil || !strings.Contains(err.Error(), "proxy_managed_vips") {
+		t.Fatalf("Validate(bad vip) error = %v", err)
+	}
+}
+
+func TestProxyListenPolicyEnv(t *testing.T) {
+	path, _, _, _ := validConfig(t)
+	t.Setenv("INCUS_FLEET_AUTH_TOKEN", "")
+	t.Setenv("INCUS_FLEET_INSTANCES_PROXY_RESERVED_PORTS", "22, 18080")
+	t.Setenv("INCUS_FLEET_INSTANCES_PROXY_MANAGED_VIPS", "198.51.100.5, 2001:db8::5")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if len(cfg.Instances.ProxyReservedPorts) != 2 ||
+		cfg.Instances.ProxyReservedPorts[1] != 18080 {
+		t.Fatalf("reserved ports = %#v", cfg.Instances.ProxyReservedPorts)
+	}
+	if len(cfg.Instances.ProxyManagedVIPs) != 2 ||
+		cfg.Instances.ProxyManagedVIPs[1] != "2001:db8::5" {
+		t.Fatalf("managed VIPs = %#v", cfg.Instances.ProxyManagedVIPs)
+	}
+}

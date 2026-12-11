@@ -146,6 +146,8 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger, opts ...O
 		instances.WithUnattendedWorkDir(cfg.Unattended.WorkDir),
 		instances.WithXorriso(cfg.Unattended.XorrisoPath),
 		instances.WithAllowedHostPaths(cfg.Storage.AllowedHostPaths),
+		instances.WithProxyListenPolicy(cfg.EffectiveProxyReservedPorts(), cfg.Instances.ProxyManagedVIPs),
+		instances.WithLocalMember(cfg.LocalMember),
 		instances.WithLogger(logger),
 	)
 	// The instance ops service runs commands inside a guest; the migration

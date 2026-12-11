@@ -7,6 +7,14 @@ import { api } from '@/api'
 import { clusterResources, instanceDetail } from '@/test/fixtures'
 import InstanceDevices from './InstanceDevices.vue'
 
+function inputByPlaceholder(wrapper: ReturnType<typeof mountPanel>, placeholder: string) {
+  const input = wrapper.findAll('input').find((item) => item.attributes('placeholder') === placeholder)
+  if (!input) {
+    throw new Error(`input with placeholder ${placeholder} not found`)
+  }
+  return input
+}
+
 function mountPanel(options: { devices?: Record<string, Record<string, string>> } = {}) {
   return mount(InstanceDevices, {
     props: {
@@ -159,8 +167,11 @@ describe('InstanceDevices', () => {
 
     const inputs = dialog.findAll('input[type="text"]')
     await inputs[0]?.setValue('web80')
-    await inputs[1]?.setValue('tcp:0.0.0.0:8080')
-    await inputs[2]?.setValue('tcp:127.0.0.1:80')
+    const selects = dialog.findAllComponents({ name: 'ElSelect' })
+    selects[0]?.vm.$emit('update:modelValue', 'tcp')
+    selects[1]?.vm.$emit('update:modelValue', '192.0.2.10')
+    await inputByPlaceholder(dialog, 'Port').setValue('18080')
+    await inputByPlaceholder(dialog, 'tcp:127.0.0.1:80').setValue('tcp:127.0.0.1:80')
 
     await dialog.findAll('button').at(-1)?.trigger('click')
     await flushPromises()
@@ -168,12 +179,77 @@ describe('InstanceDevices', () => {
     expect(api.attachDevice).toHaveBeenCalledWith('c1', 'web', {
       name: 'web80',
       type: 'proxy',
-      listen: 'tcp:0.0.0.0:8080',
+      listen: 'tcp:192.0.2.10:18080',
       connect: 'tcp:127.0.0.1:80',
     })
     expect(ElMessage.success).toHaveBeenCalledWith('Device web80 attached.')
   })
 
+
+  it('rejects reserved and out-of-range proxy listen ports', async () => {
+    const wrapper = mountPanel()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('Port forward'))?.trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.findComponent({ name: 'ElDialog' })
+    const inputs = dialog.findAll('input[type="text"]')
+    await inputs[0]?.setValue('web80')
+    const selects = dialog.findAllComponents({ name: 'ElSelect' })
+    selects[1]?.vm.$emit('update:modelValue', '192.0.2.10')
+    await inputByPlaceholder(dialog, 'tcp:127.0.0.1:80').setValue('tcp:127.0.0.1:80')
+
+    await inputByPlaceholder(dialog, 'Port').setValue('8080')
+    await dialog.findAll('button').at(-1)?.trigger('click')
+    expect(api.attachDevice).not.toHaveBeenCalled()
+    expect(ElMessage.error).toHaveBeenCalledWith('Port 8080 is reserved for host services.')
+
+    await inputByPlaceholder(dialog, 'Port').setValue('70000')
+    await dialog.findAll('button').at(-1)?.trigger('click')
+    expect(api.attachDevice).not.toHaveBeenCalled()
+    expect(ElMessage.error).toHaveBeenCalledWith('Port must be between 1 and 65535.')
+  })
+
+  it('groups physical NICs by member in the NIC picker', async () => {
+    vi.mocked(api.getResources).mockResolvedValue(
+      clusterResources({
+        networks: [
+          {
+            name: 'incusbr0',
+            type: 'bridge',
+            managed: true,
+            ipv4: '10.0.0.1/24',
+            used_by: [],
+            locations: [],
+          },
+          {
+            name: 'eth1',
+            type: 'physical',
+            managed: false,
+            used_by: [],
+            locations: ['node-2'],
+          },
+          {
+            name: 'eth0',
+            type: 'physical',
+            managed: false,
+            used_by: [],
+            locations: ['node-1'],
+          },
+        ],
+      }),
+    )
+    const wrapper = mountPanel()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('Add network card'))?.trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.findComponent({ name: 'ElDialog' })
+    const groups = dialog.findAllComponents({ name: 'ElOptionGroup' })
+    const labels = groups.map((group) => group.props('label') as string)
+    expect(labels.some((label) => label.includes('node-1'))).toBe(true)
+    expect(labels.some((label) => label.includes('node-2'))).toBe(true)
+  })
   it('labels unknown device types verbatim', async () => {
     const wrapper = mountPanel({
       devices: {
@@ -299,7 +375,7 @@ describe('InstanceDevices', () => {
 
   it('edits a proxy device through the proxy branch', async () => {
     const wrapper = mountPanel({
-      devices: { web80: { type: 'proxy', listen: 'tcp:0.0.0.0:8080', connect: 'tcp:127.0.0.1:80' } },
+      devices: { web80: { type: 'proxy', listen: 'tcp:192.0.2.10:18080', connect: 'tcp:127.0.0.1:80' } },
     })
     await flushPromises()
 
@@ -308,9 +384,8 @@ describe('InstanceDevices', () => {
     await flushPromises()
 
     const dialog = wrapper.findAllComponents({ name: 'ElDialog' })[1]
-    const inputs = dialog!.findAll('input[type="text"]')
-    await inputs[0]?.setValue('tcp:0.0.0.0:9090')
-    await inputs[1]?.setValue('tcp:127.0.0.1:8080')
+    await inputByPlaceholder(dialog!, 'Port').setValue('18081')
+    await inputByPlaceholder(dialog!, 'tcp:127.0.0.1:80').setValue('tcp:127.0.0.1:8080')
 
     await dialog!.findAll('button').at(-1)?.trigger('click')
     await flushPromises()
@@ -318,7 +393,7 @@ describe('InstanceDevices', () => {
     expect(api.updateDevice).toHaveBeenCalledWith('c1', 'web', 'web80', {
       name: 'web80',
       type: 'proxy',
-      listen: 'tcp:0.0.0.0:9090',
+      listen: 'tcp:192.0.2.10:18081',
       connect: 'tcp:127.0.0.1:8080',
     })
   })

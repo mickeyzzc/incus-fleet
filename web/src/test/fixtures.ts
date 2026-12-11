@@ -162,6 +162,10 @@ export function clusterResources(overrides: Partial<ClusterResources> = {}): Clu
         used: 250_000_000_000,
       },
     ],
+    host_path_roots: ['/var/lib/incus'],
+    proxy_vips: [],
+    proxy_reserved_ports: [22, 53, 67, 68, 80, 443, 8080, 8443, 8444],
+    proxy_members: [{ name: 'node-1', addresses: ['192.0.2.10'] }],
     networks: [
       {
         name: 'incusbr0',
