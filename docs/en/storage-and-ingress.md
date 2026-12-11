@@ -1,6 +1,7 @@
 # Storage Guardrails and Unified Ingress
 
-Status: design record, 2026-12-10. Tracked work lives in issues #46-#52.
+Status: design record, 2026-12-10. Issues #46-#51 are implemented; the unified
+ingress (#52) remains the open program.
 
 ## Storage: what is enforced today
 
