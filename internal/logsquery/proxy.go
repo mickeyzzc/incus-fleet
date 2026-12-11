@@ -16,16 +16,22 @@ import (
 type Config struct {
 	URL         string
 	BearerToken string
-	Timeout     time.Duration
+	// Username/Password are used for HTTP basic auth (VictoriaLogs
+	// -httpAuth). BearerToken takes precedence when both are set.
+	Username string
+	Password string
+	Timeout  time.Duration
 }
 
 // Proxy forwards log search queries. Its URL can be replaced at runtime when a
 // plugin install activates the logs.query_url wiring key.
 type Proxy struct {
-	mu     sync.RWMutex
-	url    string
-	token  string
-	client *http.Client
+	mu       sync.RWMutex
+	url      string
+	token    string
+	username string
+	password string
+	client   *http.Client
 }
 
 // New builds a proxy. An empty URL is allowed: the proxy stays inert until a
@@ -35,7 +41,11 @@ func New(cfg Config) *Proxy {
 		cfg.Timeout = 15 * time.Second
 	}
 
-	return &Proxy{url: strings.TrimRight(cfg.URL, "/"), token: cfg.BearerToken, client: &http.Client{Timeout: cfg.Timeout}}
+	return &Proxy{
+		url: strings.TrimRight(cfg.URL, "/"), token: cfg.BearerToken,
+		username: cfg.Username, password: cfg.Password,
+		client: &http.Client{Timeout: cfg.Timeout},
+	}
 }
 
 // SetURL replaces the active backend without a process restart.
@@ -43,6 +53,15 @@ func (p *Proxy) SetURL(raw string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.url = strings.TrimRight(strings.TrimSpace(raw), "/")
+}
+
+// SetBasicAuth replaces the HTTP basic-auth credentials. Empty values clear
+// them, which keeps an unauthenticated backend usable.
+func (p *Proxy) SetBasicAuth(username, password string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.username = username
+	p.password = password
 }
 
 // URL returns the active backend, if any.
@@ -60,6 +79,8 @@ func (p *Proxy) Query(ctx context.Context, query string, start, end time.Time, l
 	p.mu.RLock()
 	base := p.url
 	token := p.token
+	username := p.username
+	password := p.password
 	p.mu.RUnlock()
 	if base == "" {
 		return nil, fmt.Errorf("logsquery: no log backend is configured")
@@ -88,6 +109,8 @@ func (p *Proxy) Query(ctx context.Context, query string, start, end time.Time, l
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	} else if username != "" {
+		req.SetBasicAuth(username, password)
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {

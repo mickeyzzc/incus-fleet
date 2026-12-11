@@ -124,6 +124,28 @@ var builtinPluginCatalog = []pluginCatalogItem{
 	},
 }
 
+// vmlogsAuthUser is the fixed basic-auth username for VictoriaLogs. The
+// password is random per install and lives in the instance entrypoint.
+const vmlogsAuthUser = "fleet"
+
+// serviceConfig builds the instance config a catalog service needs at creation
+// time. VictoriaLogs gets basic auth so a LAN client (or the fleet proxy) that
+// does not present credentials is rejected.
+func serviceConfig(item pluginCatalogItem) (map[string]string, error) {
+	if item.ID != "vmlogs" || strings.TrimSpace(item.Entrypoint) == "" {
+		return nil, nil
+	}
+	password, err := randomNonce()
+	if err != nil {
+		return nil, fmt.Errorf("plugin install: generate service password: %w", err)
+	}
+
+	return map[string]string{
+		"oci.entrypoint": fmt.Sprintf("%s -httpAuth.username=%s -httpAuth.password=%s",
+			strings.TrimSpace(item.Entrypoint), vmlogsAuthUser, password),
+	}, nil
+}
+
 type pluginInstallRequest struct {
 	ID       string `json:"id"`
 	Cluster  string `json:"cluster,omitempty"`
@@ -458,6 +480,11 @@ func (a *API) provisionPlugin(
 		return "", "", "", "", fmt.Errorf("%w: %v", instances.ErrInvalidRequest, err)
 	}
 
+	createConfig, err := serviceConfig(item)
+	if err != nil {
+		return "", "", "", "", err
+	}
+
 	start := true
 	_, err = a.instances.Create(ctx, clusterName, instances.CreateRequest{
 		Name:         instanceName,
@@ -470,6 +497,7 @@ func (a *API) provisionPlugin(
 		Network:      network,
 		Member:       member,
 		Start:        &start,
+		Config:       createConfig,
 	})
 	if err != nil {
 		return "", "", "", "", err

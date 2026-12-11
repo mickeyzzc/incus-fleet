@@ -74,6 +74,9 @@ type CreateRequest struct {
 	Member string     `json:"member,omitempty"`
 	Start  *bool      `json:"start,omitempty"`
 	Disks  []DiskSpec `json:"disks,omitempty"`
+	// Config adds instance config keys at creation time (for example an OCI
+	// entrypoint with service auth flags).
+	Config map[string]string `json:"config,omitempty"`
 }
 
 // UpdateRequest changes selected instance settings. Nil pointers are unchanged;
@@ -247,6 +250,13 @@ func (s *Service) Create(ctx context.Context, clusterName string, req CreateRequ
 	}
 	if req.Memory != "" {
 		config["limits.memory"] = req.Memory
+	}
+	for key, value := range req.Config {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		config[key] = value
 	}
 
 	// Bake the SPICE listener into the VM at creation time. Opening the remote

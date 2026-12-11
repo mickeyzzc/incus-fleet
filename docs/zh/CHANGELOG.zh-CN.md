@@ -51,6 +51,9 @@
 - 每五分钟检查各存储池；跨越 `storage.warn_percent`（80）或
   `storage.critical_percent`（90）时通过 `notifications.sink_url` 发布一次
   `storage.threshold` 事件，降回警告线以下时发布恢复事件。存储条使用同一组阈值。
+- VictoriaLogs 安装会把 HTTP Basic 认证（`fleet` + 随机密码）写入
+  `oci.entrypoint`；Fleet UI、日志检索代理与健康检查会从实例读回凭据，未认证的
+  局域网请求会被拒绝。
 - 加入集群时会按 `storage.allowed_host_paths` 校验 `storage_source`（与磁盘、存储池
   source 相同的白名单）。Web UI 改为选择批准的根目录而不是自由填写，旧的
   `/srv/incus` 默认值需要运维显式加入白名单。

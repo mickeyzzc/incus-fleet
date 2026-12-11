@@ -65,6 +65,10 @@ All notable changes to this project are documented here. The format follows
   `storage.threshold` event through `notifications.sink_url`, and dropping
   below the warning level publishes a recovery. The storage bars use the same
   thresholds.
+- VictoriaLogs installs write HTTP basic auth (`fleet` + a random password)
+  into `oci.entrypoint`; the fleet UI, log-search proxy and health probe read
+  the credentials back from the instance, and unauthenticated LAN requests are
+  rejected.
 - Cluster joins validate `storage_source` against `storage.allowed_host_paths`
   (the same allowlist as disk and pool sources). The Web UI offers approved
   roots instead of free text, and the legacy `/srv/incus` default requires the
