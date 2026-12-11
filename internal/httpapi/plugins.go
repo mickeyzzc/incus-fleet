@@ -278,6 +278,7 @@ func (a *API) proxyPlugin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "bad_upstream", "plugin upstream is not a valid URL")
 		return
 	}
+	authUser, authPassword := a.instanceServiceAuth(r.Context(), entry.Cluster, entry.Instance)
 
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -288,6 +289,9 @@ func (a *API) proxyPlugin(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Host = target.Host
 			// Do not leak the fleet session cookie to the plugin.
 			pr.Out.Header.Del("Cookie")
+			if authUser != "" {
+				pr.Out.Header.Set("Authorization", basicAuthHeader(authUser, authPassword))
+			}
 			pr.SetXForwarded()
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {

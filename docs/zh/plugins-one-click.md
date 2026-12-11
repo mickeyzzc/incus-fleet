@@ -40,6 +40,14 @@ plugins:
 安装时若别名解析到另一个指纹会失败，错误信息会列出两个指纹；调用方可以显式批准
 `image.digest` 接受变更。需要主动升级时：把新镜像复制到该别名，读取新指纹，更新
 固定值并重启 Fleet。社区包也可以在 `artifact.image.digest` 中声明同样的固定值。
+### VictoriaLogs 认证
+
+安装 VictoriaLogs 时会把 HTTP Basic 认证写入 OCI entrypoint：用户名 `fleet`，
+密码每次安装随机生成（`-httpAuth.username` / `-httpAuth.password`）。Fleet UI 与
+`GET /api/v1/logs/query` 会从实例 entrypoint 读取凭据并代为认证。局域网客户端
+直连时需要带 `-u fleet:<密码>`，密码可通过
+`incus config get fleet-vmlogs oci.entrypoint` 查看。未认证请求会被拒绝，从而关闭
+“局域网内任何设备都能读日志”的口子。旧安装不会自动变化，需手动更新 entrypoint。
 
 ## 安装时发生了什么
 

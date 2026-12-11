@@ -86,7 +86,9 @@ func (a *API) submitInstallTask(w http.ResponseWriter, r *http.Request, req plug
 	// alias so the image step can find (or import) the real image.
 	image := manifest.Artifact.Image.Reference
 	imageDigest := strings.TrimSpace(manifest.Artifact.Image.Digest)
+	var catalogItem pluginCatalogItem
 	if item, ok := a.findCatalogItem(manifest.ID); ok {
+		catalogItem = item
 		if strings.TrimSpace(item.Image) != "" {
 			image = item.Image
 		}
@@ -94,11 +96,16 @@ func (a *API) submitInstallTask(w http.ResponseWriter, r *http.Request, req plug
 			imageDigest = item.ImageDigest
 		}
 	}
+	config, err := serviceConfig(catalogItem)
+	if err != nil {
+		a.serviceError(w, r, err)
+		return
+	}
 	task, err := a.installer.Enqueue(r.Context(), plugininstall.Request{
 		PluginID: manifest.ID, Name: firstNonEmpty(req.Name, manifest.Name),
 		Manifest: *manifest, Cluster: req.Cluster, Member: req.Member, Instance: req.Instance,
 		ConnectOnly: req.ConnectOnly,
-		Image:       image, ImageDigest: imageDigest, Network: req.Network,
+		Image:       image, ImageDigest: imageDigest, Config: config, Network: req.Network,
 		LANAccess: req.LANAccess, LANListenIP: req.LANListenIP, LANPort: req.LANPort,
 		CPU: req.CPU, Memory: req.Memory, Disk: req.Disk, Upstream: req.Upstream,
 		TemplateValues: req.Values, DataDiskGB: req.DataDiskGB,

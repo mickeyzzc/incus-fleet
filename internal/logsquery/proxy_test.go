@@ -68,3 +68,29 @@ func TestProxyErrors(t *testing.T) {
 		t.Fatalf("backend error = %v", err)
 	}
 }
+
+func TestProxyBasicAuth(t *testing.T) {
+	var auth string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer backend.Close()
+
+	p := New(Config{URL: backend.URL, Username: "fleet", Password: "secret", Timeout: time.Second})
+	if _, err := p.Query(context.Background(), "x", time.Time{}, time.Time{}, 0); err != nil {
+		t.Fatalf("Query() error = %v", err)
+	}
+	if !strings.HasPrefix(auth, "Basic ") {
+		t.Fatalf("auth = %q", auth)
+	}
+
+	// An empty username clears the credentials for older installs.
+	p.SetBasicAuth("", "")
+	if _, err := p.Query(context.Background(), "x", time.Time{}, time.Time{}, 0); err != nil {
+		t.Fatalf("Query() error = %v", err)
+	}
+	if auth != "" {
+		t.Fatalf("cleared auth = %q", auth)
+	}
+}

@@ -123,10 +123,24 @@ const storageCapacityHint = computed(() => {
   })
 })
 
-const storagePoolDriver = computed(() =>
-  pools.value.find((pool) => pool.name === form.storagePool)?.driver ?? '')
-const storageQuotaHint = computed(() =>
-  storagePoolDriver.value === 'dir' ? t('form.storageQuotaUnenforced') : '')
+const selectedStoragePool = computed(() =>
+  pools.value.find((pool) => pool.name === form.storagePool))
+const storageQuotaHint = computed(() => {
+  const pool = selectedStoragePool.value
+  if (!pool) {
+    return ''
+  }
+  if (pool.quota_supported === false) {
+    return pool.quota_reason
+      ? t('form.storageQuotaUnenforcedReason', { reason: pool.quota_reason })
+      : t('form.storageQuotaUnenforced')
+  }
+  // Older backends do not send the flag; keep the dir-driver warning.
+  if (pool.quota_supported === undefined && pool.driver === 'dir') {
+    return t('form.storageQuotaUnenforced')
+  }
+  return ''
+})
 const images = computed(() => instances.images(form.cluster))
 const filteredImages = computed(() =>
   images.value.filter((image) => !image.type || image.type === form.type),

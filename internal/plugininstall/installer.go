@@ -106,6 +106,9 @@ type Request struct {
 	Filesystem     string            `json:"filesystem,omitempty"`
 	MountPoint     string            `json:"mount_point,omitempty"`
 	StoragePool    string            `json:"storage_pool,omitempty"`
+	// Config is merged into the instance at creation time. The vmlogs install
+	// uses it to write an OCI entrypoint carrying service auth flags.
+	Config map[string]string `json:"config,omitempty"`
 	// LANAccess asks the installer to expose the service on a host address so
 	// clients outside the Incus bridge (the 192.168.6x LAN) can reach it.
 	LANAccess              bool              `json:"lan_access,omitempty"`
@@ -651,6 +654,7 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 			RootDiskSize: firstNonEmpty(req.Disk, "20GiB"), StoragePool: firstNonEmpty(req.StoragePool, "default"),
 			Network: firstNonEmpty(req.Network, req.Manifest.Install.Defaults.Network, "incusbr0"),
 			Member:  cp.Member, Start: boolPtr(true),
+			Config: req.Config,
 		}
 		if cp.Volume != "" {
 			create.Disks = []instances.DiskSpec{{
@@ -927,6 +931,9 @@ func (i *Installer) waitHealthyAt(ctx context.Context, req *Request, cp *checkpo
 		if err != nil {
 			return "", fmt.Errorf("plugininstall: health request: %w", err)
 		}
+		if username, password := EntrypointBasicAuth(req.Config["oci.entrypoint"]); username != "" {
+			request.SetBasicAuth(username, password)
+		}
 		resp, err := i.cfg.HTTPClient.Do(request)
 		if err == nil {
 			_ = resp.Body.Close()
@@ -945,6 +952,22 @@ func (i *Installer) waitHealthyAt(ctx context.Context, req *Request, cp *checkpo
 	}
 
 	return "", fmt.Errorf("%w: plugin %s did not become healthy after %d probes (last: %s)", ErrInvalidRequest, req.PluginID, threshold, lastDetail)
+}
+
+// EntrypointBasicAuth reads -httpAuth.username/password from an OCI
+// entrypoint so health probes, the fleet proxy and log search can authenticate.
+func EntrypointBasicAuth(entrypoint string) (string, string) {
+	var username, password string
+	for _, field := range strings.Fields(entrypoint) {
+		switch {
+		case strings.HasPrefix(field, "-httpAuth.username="):
+			username = strings.TrimPrefix(field, "-httpAuth.username=")
+		case strings.HasPrefix(field, "-httpAuth.password="):
+			password = strings.TrimPrefix(field, "-httpAuth.password=")
+		}
+	}
+
+	return username, password
 }
 
 func healthPort(req *Request) int {

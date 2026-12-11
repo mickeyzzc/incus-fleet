@@ -44,6 +44,17 @@ Community packages can carry the same pin in `artifact.image.digest`.
 The image keeps data on the instance root disk (20GiB by default); attach a data
 volume for production retention.
 
+### VictoriaLogs authentication
+
+A VictoriaLogs install writes HTTP basic auth into the OCI entrypoint:
+username `fleet`, random password per install (`-httpAuth.username` /
+`-httpAuth.password`). The fleet UI and `GET /api/v1/logs/query` read the
+credentials from the instance entrypoint and authenticate on the operator's
+behalf. Direct LAN clients must send `-u fleet:<password>`; the password is
+visible with `incus config get fleet-vmlogs oci.entrypoint`. An unauthenticated
+request is rejected, which closes the "any device on the LAN can read logs" gap.
+Older installs keep working until their entrypoint is updated.
+
 ## What install does
 
 1. Pick a cluster; an empty member means the lightweight scheduler chooses the online

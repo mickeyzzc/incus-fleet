@@ -74,6 +74,9 @@ type CreateRequest struct {
 	Member string     `json:"member,omitempty"`
 	Start  *bool      `json:"start,omitempty"`
 	Disks  []DiskSpec `json:"disks,omitempty"`
+	// Config adds instance config keys at creation time (for example an OCI
+	// entrypoint with service auth flags).
+	Config map[string]string `json:"config,omitempty"`
 }
 
 // UpdateRequest changes selected instance settings. Nil pointers are unchanged;
@@ -121,6 +124,10 @@ type StoragePool struct {
 	Locations   []string          `json:"locations"`
 	Total       int64             `json:"total"`
 	Used        int64             `json:"used"`
+	// QuotaSupported reports whether the driver can enforce a per-instance
+	// disk size; QuotaReason explains a false value.
+	QuotaSupported bool   `json:"quota_supported"`
+	QuotaReason    string `json:"quota_reason,omitempty"`
 }
 
 // Network describes one cluster network.
@@ -247,6 +254,13 @@ func (s *Service) Create(ctx context.Context, clusterName string, req CreateRequ
 	}
 	if req.Memory != "" {
 		config["limits.memory"] = req.Memory
+	}
+	for key, value := range req.Config {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		config[key] = value
 	}
 
 	// Bake the SPICE listener into the VM at creation time. Opening the remote
@@ -815,6 +829,21 @@ func (s *Service) ProxyReservedPorts() []int {
 	return out
 }
 
+// poolQuotaSupport reports whether the storage driver can enforce a
+// per-instance disk size. The dir driver has no quota engine of its own, so it
+// is reported unsupported even when the underlying filesystem happens to have
+// project quotas enabled: fleet cannot verify that from the API.
+func poolQuotaSupport(driver string) (bool, string) {
+	switch strings.ToLower(strings.TrimSpace(driver)) {
+	case "zfs", "btrfs", "lvm", "lvmcluster", "ceph", "powerflex", "truenas":
+		return true, ""
+	case "dir":
+		return false, "dir driver has no quota engine; root disk size is recorded but not enforced"
+	default:
+		return false, "quota support for this driver is not known"
+	}
+}
+
 // Resources returns storage pools and networks with usage details.
 func (s *Service) Resources(clusterName string) (Resources, error) {
 	client, err := s.client(clusterName)
@@ -856,17 +885,20 @@ func (s *Service) Resources(clusterName string) (Resources, error) {
 			return Resources{}, fmt.Errorf("instances: storage usage %s:%s: %w", clusterName, pool.Name, err)
 		}
 
+		quotaSupported, quotaReason := poolQuotaSupport(pool.Driver)
 		out.StoragePools = append(out.StoragePools, StoragePool{
-			Name:        pool.Name,
-			Driver:      pool.Driver,
-			Source:      pool.Config["source"],
-			Status:      pool.Status,
-			Description: pool.Description,
-			Config:      copyConfig(pool.Config),
-			UsedBy:      copyStrings(pool.UsedBy),
-			Locations:   copyStrings(pool.Locations),
-			Total:       clampUint64ToInt64(usage.Space.Total),
-			Used:        clampUint64ToInt64(usage.Space.Used),
+			Name:           pool.Name,
+			Driver:         pool.Driver,
+			Source:         pool.Config["source"],
+			Status:         pool.Status,
+			Description:    pool.Description,
+			QuotaSupported: quotaSupported,
+			QuotaReason:    quotaReason,
+			Config:         copyConfig(pool.Config),
+			UsedBy:         copyStrings(pool.UsedBy),
+			Locations:      copyStrings(pool.Locations),
+			Total:          clampUint64ToInt64(usage.Space.Total),
+			Used:           clampUint64ToInt64(usage.Space.Used),
 		})
 	}
 

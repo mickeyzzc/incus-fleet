@@ -282,6 +282,22 @@ func TestCreateDefaults(t *testing.T) {
 	}
 }
 
+func TestCreateAppliesExtraConfig(t *testing.T) {
+	srv := &incusfake.Server{Instance: &api.Instance{Name: "ct1"}}
+	svc := newTestService(t, map[string]*incusfake.Server{"c1": srv})
+
+	_, err := svc.Create(context.Background(), "c1", CreateRequest{
+		Name: "ct1", Image: "debian",
+		Config: map[string]string{"oci.entrypoint": "/svc -httpAuth.username=fleet"},
+	})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if got := srv.CreateArgs()[0].Config["oci.entrypoint"]; got != "/svc -httpAuth.username=fleet" {
+		t.Fatalf("entrypoint = %q", got)
+	}
+}
+
 func TestCreateNoStart(t *testing.T) {
 	srv := &incusfake.Server{Instance: &api.Instance{Name: "ct1"}}
 	svc := newTestService(t, map[string]*incusfake.Server{"c1": srv})
@@ -712,6 +728,27 @@ func TestImages(t *testing.T) {
 	}
 }
 
+func TestPoolQuotaSupport(t *testing.T) {
+	cases := []struct {
+		driver string
+		ok     bool
+	}{
+		{driver: "zfs", ok: true},
+		{driver: "btrfs", ok: true},
+		{driver: "lvm", ok: true},
+		{driver: "lvmcluster", ok: true},
+		{driver: "ceph", ok: true},
+		{driver: "dir", ok: false},
+		{driver: "unknown", ok: false},
+	}
+	for _, tc := range cases {
+		ok, reason := poolQuotaSupport(tc.driver)
+		if ok != tc.ok || (!tc.ok && reason == "") {
+			t.Fatalf("poolQuotaSupport(%q) = %v/%q", tc.driver, ok, reason)
+		}
+	}
+}
+
 func TestResources(t *testing.T) {
 	srv := &incusfake.Server{
 		Pools: []api.StoragePool{
@@ -733,6 +770,12 @@ func TestResources(t *testing.T) {
 	}
 	if resources.StoragePools[0].Source != "/srv/incus" || resources.StoragePools[0].Total == 0 {
 		t.Fatalf("default pool = %#v", resources.StoragePools[0])
+	}
+	if resources.StoragePools[0].QuotaSupported || resources.StoragePools[0].QuotaReason == "" {
+		t.Fatalf("dir quota capability = %#v", resources.StoragePools[0])
+	}
+	if !resources.StoragePools[1].QuotaSupported || resources.StoragePools[1].QuotaReason != "" {
+		t.Fatalf("zfs quota capability = %#v", resources.StoragePools[1])
 	}
 	if resources.StoragePools[1].Driver != "zfs" || len(resources.StoragePools[1].UsedBy) != 1 {
 		t.Fatalf("fast pool = %#v", resources.StoragePools[1])
