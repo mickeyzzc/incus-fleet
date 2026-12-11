@@ -207,6 +207,10 @@ export interface ClusterResources {
   proxy_reserved_ports?: number[]
   /** Per-member addresses usable as a proxy listen address. */
   proxy_members?: MemberAddresses[]
+  /** Usage percentage that turns a storage bar into a warning. */
+  storage_warn_percent?: number
+  /** Usage percentage that turns a storage bar into an error. */
+  storage_critical_percent?: number
 }
 
 /** Request used to create or update a storage pool. */

@@ -148,6 +148,10 @@ type Resources struct {
 	ProxyVIPs          []string        `json:"proxy_vips"`
 	ProxyReservedPorts []int           `json:"proxy_reserved_ports"`
 	ProxyMembers       []MemberAddress `json:"proxy_members"`
+	// StorageWarnPercent and StorageCriticalPercent colour the usage bars and
+	// match the storage alert watcher.
+	StorageWarnPercent     int `json:"storage_warn_percent"`
+	StorageCriticalPercent int `json:"storage_critical_percent"`
 }
 
 // MemberAddress lists one cluster member's host addresses usable by a proxy
@@ -824,12 +828,14 @@ func (s *Service) Resources(clusterName string) (Resources, error) {
 	}
 
 	out := Resources{
-		StoragePools:       make([]StoragePool, 0, len(pools)),
-		Networks:           []Network{},
-		HostPathRoots:      s.AllowedHostPaths(),
-		ProxyVIPs:          s.ProxyManagedVIPs(),
-		ProxyReservedPorts: s.ProxyReservedPorts(),
-		ProxyMembers:       []MemberAddress{},
+		StoragePools:           make([]StoragePool, 0, len(pools)),
+		Networks:               []Network{},
+		HostPathRoots:          s.AllowedHostPaths(),
+		ProxyVIPs:              s.ProxyManagedVIPs(),
+		ProxyReservedPorts:     s.ProxyReservedPorts(),
+		ProxyMembers:           []MemberAddress{},
+		StorageWarnPercent:     s.storageWarnPercent,
+		StorageCriticalPercent: s.storageCriticalPercent,
 	}
 
 	if members, err := client.GetClusterMembers(); err == nil {

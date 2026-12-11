@@ -31,7 +31,7 @@ func NewNotificationSink(target func() string, secret []byte, client *http.Clien
 		events: []string{
 			EventAgentConnected, EventAgentDisconnected, EventAgentHeartbeat,
 			EventHostTaskCompleted, EventMigrationCompleted, EventInstanceStateChange,
-			EventWiringChanged,
+			EventWiringChanged, EventStorageThreshold,
 		},
 	}
 }

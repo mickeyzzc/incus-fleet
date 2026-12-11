@@ -71,11 +71,27 @@ describe('StorageBar', () => {
     expect(wrapper.findComponent(ElProgress).props('status')).toBe('success')
   })
 
-  it('warns at 75 percent and errors at 90 percent', () => {
+  it('warns at 80 percent and errors at 90 percent', () => {
     const warning = mountWithElement(StorageBar, { props: { used: 80, total: 100 } })
     const error = mountWithElement(StorageBar, { props: { used: 95, total: 100 } })
 
     expect(warning.findComponent(ElProgress).props('status')).toBe('warning')
+    expect(error.findComponent(ElProgress).props('status')).toBe('exception')
+  })
+
+  it('honours custom warning and critical thresholds', () => {
+    const warning = mountWithElement(StorageBar, {
+      props: { used: 71, total: 100, warnPercent: 70, criticalPercent: 95 },
+    })
+    const healthy = mountWithElement(StorageBar, {
+      props: { used: 69, total: 100, warnPercent: 70, criticalPercent: 95 },
+    })
+    const error = mountWithElement(StorageBar, {
+      props: { used: 96, total: 100, warnPercent: 70, criticalPercent: 95 },
+    })
+
+    expect(warning.findComponent(ElProgress).props('status')).toBe('warning')
+    expect(healthy.findComponent(ElProgress).props('status')).toBe('success')
     expect(error.findComponent(ElProgress).props('status')).toBe('exception')
   })
 

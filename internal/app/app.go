@@ -148,6 +148,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger, opts ...O
 		instances.WithAllowedHostPaths(cfg.Storage.AllowedHostPaths),
 		instances.WithProxyListenPolicy(cfg.EffectiveProxyReservedPorts(), cfg.Instances.ProxyManagedVIPs),
 		instances.WithLocalMember(cfg.LocalMember),
+		instances.WithStorageThresholds(cfg.Storage.WarnPercent, cfg.Storage.CriticalPercent),
 		instances.WithLogger(logger),
 	)
 	// The instance ops service runs commands inside a guest; the migration
@@ -353,6 +354,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger, opts ...O
 	}
 	if ctx != nil {
 		go pushPluginMetrics(ctx, manager, st, logger)
+		go watchStorageAlerts(ctx, manager, instancesService, registry, cfg.Storage, logger)
 	}
 	var agentInstall *agentinstall.Handler
 	var centerMesh *mesh.Mesh

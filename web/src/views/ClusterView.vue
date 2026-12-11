@@ -955,7 +955,13 @@ function openNodeUpgrade(member: ClusterMember): void {
             </el-table-column>
             <el-table-column :label="t('cluster.usage')" min-width="180">
               <template #default="{ row }">
-                <StorageBar v-if="row.total > 0" :used="row.used" :total="row.total" />
+                <StorageBar
+                  v-if="row.total > 0"
+                  :used="row.used"
+                  :total="row.total"
+                  :warn-percent="resources?.storage_warn_percent"
+                  :critical-percent="resources?.storage_critical_percent"
+                />
                 <span v-else class="muted">{{ formatBytes(row.used) }}</span>
               </template>
             </el-table-column>

@@ -25,6 +25,9 @@ const (
 	// EventWiringChanged is published when an operator changes an approved
 	// wiring value through the management API.
 	EventWiringChanged = "plugin.wiring_changed"
+	// EventStorageThreshold is published when a storage pool crosses the
+	// warning or critical usage threshold, and again when it recovers.
+	EventStorageThreshold = "storage.threshold"
 )
 
 // ErrUnknownPlugin is returned when a plugin id is not registered.

@@ -41,6 +41,10 @@ type Config struct {
 // these roots, so a typo or a careless paste cannot expose the host root.
 type StorageConfig struct {
 	AllowedHostPaths []string `yaml:"allowed_host_paths"`
+	// WarnPercent and CriticalPercent drive the storage usage alerts and the
+	// colour of the usage bars. A pool crossing them publishes one event.
+	WarnPercent     int `yaml:"warn_percent"`
+	CriticalPercent int `yaml:"critical_percent"`
 }
 
 // InstancesConfig bounds what proxy devices attached to guests may do on the
@@ -425,6 +429,16 @@ func (c *Config) applyEnv() {
 			}
 		}
 	}
+	if v := os.Getenv("INCUS_FLEET_STORAGE_WARN_PERCENT"); v != "" {
+		if percent, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			c.Storage.WarnPercent = percent
+		}
+	}
+	if v := os.Getenv("INCUS_FLEET_STORAGE_CRITICAL_PERCENT"); v != "" {
+		if percent, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			c.Storage.CriticalPercent = percent
+		}
+	}
 	if v := os.Getenv("INCUS_FLEET_MESH_SECRET"); v != "" {
 		c.Mesh.Secret = v
 	}
@@ -477,6 +491,12 @@ func (c *Config) applyDefaults() {
 	}
 	if len(c.Instances.ProxyReservedPorts) == 0 {
 		c.Instances.ProxyReservedPorts = []int{22, 53, 67, 68, 80, 443, 8080, 8443, 8444}
+	}
+	if c.Storage.WarnPercent == 0 {
+		c.Storage.WarnPercent = 80
+	}
+	if c.Storage.CriticalPercent == 0 {
+		c.Storage.CriticalPercent = 90
 	}
 	if c.Database.Driver == "" {
 		c.Database.Driver = "sqlite"
@@ -620,6 +640,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Instances.validate(); err != nil {
+		return err
+	}
+	if err := c.Storage.validate(); err != nil {
 		return err
 	}
 	if err := c.Plugins.validate(); err != nil {
@@ -1133,6 +1156,32 @@ func (i InstancesConfig) validate() error {
 		if net.ParseIP(strings.TrimSpace(vip)) == nil {
 			return fmt.Errorf("config: instances.proxy_managed_vips has invalid address %q", vip)
 		}
+	}
+
+	return nil
+}
+
+// validate keeps the storage alert thresholds ordered and in range.
+func (s StorageConfig) validate() error {
+	// Zero means "apply the default"; Validate must also work on configs built
+	// directly in tests without applyDefaults.
+	warn := s.WarnPercent
+	if warn == 0 {
+		warn = 80
+	}
+	critical := s.CriticalPercent
+	if critical == 0 {
+		critical = 90
+	}
+	if warn < 1 || warn > 99 {
+		return fmt.Errorf("config: storage.warn_percent must be between 1 and 99, got %d", warn)
+	}
+	if critical < 2 || critical > 100 {
+		return fmt.Errorf("config: storage.critical_percent must be between 2 and 100, got %d", critical)
+	}
+	if warn >= critical {
+		return fmt.Errorf("config: storage.warn_percent (%d) must be lower than storage.critical_percent (%d)",
+			warn, critical)
 	}
 
 	return nil
