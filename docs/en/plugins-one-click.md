@@ -21,6 +21,26 @@ incus image copy quay:victoriametrics/victoria-metrics:latest local: --alias vm-
 incus image copy quay:victoriametrics/victoria-logs:latest local: --alias vmlogs-oci
 ```
 
+### Pin the image fingerprint
+
+`:latest` is a moving tag: a refreshed copy silently changes what the service
+runs. Pin each built-in alias in the fleet config:
+
+```yaml
+plugins:
+  pinned_images:
+    vm-oci: <64-hex fingerprint>
+    vmlogs-oci: <64-hex fingerprint>
+```
+
+Read the fingerprint with `incus image list vm-oci -c f` (or `incus image info
+vm-oci`). Env `INCUS_FLEET_PLUGINS_PINNED_IMAGES=vm-oci=<fp>,vmlogs-oci=<fp>`
+works too. An install whose alias resolves to another fingerprint fails with
+an error naming both fingerprints; the caller may explicitly approve
+`image.digest` to accept the change. To refresh on purpose: copy the new image
+to the alias, read the new fingerprint, update the pin, restart fleet.
+Community packages can carry the same pin in `artifact.image.digest`.
+
 The image keeps data on the instance root disk (20GiB by default); attach a data
 volume for production retention.
 

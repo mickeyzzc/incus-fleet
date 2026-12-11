@@ -1069,6 +1069,8 @@ export interface PluginCatalogEntry {
   ui_path: string
   wiring: string
   image?: string
+  /** Pinned Incus fingerprint the image alias must resolve to. */
+  image_digest?: string
   default_cpu?: string
   default_memory?: string
   default_disk?: string

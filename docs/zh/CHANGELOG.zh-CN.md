@@ -45,6 +45,9 @@
 - 代理设备会校验 `listen` 一侧：必须是成员拥有的具体地址（或管理的 VIP）、
   不能占用保留的基础设施端口，并检查与其它代理设备及本机监听的冲突。Web UI 改为
   选择协议、成员地址和端口，不再自由填写。
+- 插件镜像可以固定到 Incus 指纹：内置插件用 `plugins.pinned_images`，社区包用
+  `artifact.image.digest`。别名解析到其它指纹时安装失败，除非显式批准
+  `image.digest`。
 - 加入集群时会按 `storage.allowed_host_paths` 校验 `storage_source`（与磁盘、存储池
   source 相同的白名单）。Web UI 改为选择批准的根目录而不是自由填写，旧的
   `/srv/incus` 默认值需要运维显式加入白名单。

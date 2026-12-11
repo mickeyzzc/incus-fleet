@@ -311,6 +311,9 @@ function confirm(): void {
     <div v-else class="wizard-panel">
       <h3 class="wizard-effects-title">{{ t('plugins.wizard.permissionsTitle') }}</h3>
       <p class="muted">{{ t('plugins.wizard.permissionsHint') }}</p>
+      <p v-if="selected?.image_digest" class="muted mono">
+        {{ t('plugins.wizard.imageDigest', { digest: `${selected.image_digest.slice(0, 16)}…` }) }}
+      </p>
       <ul class="wizard-effects">
         <li v-for="(effect, index) in selected?.effects ?? []" :key="index">
           <span class="effect-label">{{ t('plugins.wizard.effectLabel') }}: {{ humanText(effect.sentence) }}</span>

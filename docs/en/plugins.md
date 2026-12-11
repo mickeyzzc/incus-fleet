@@ -88,6 +88,7 @@ artifact:
   image:
     source: registry                  # registry | local-tarball
     reference: example.com/plugins/victoria-metrics:1.0.0
+    digest: <64-hex sha256 fingerprint> # optional pin; mismatch fails the install
     architectures: [amd64, arm64]
   size_hints:
     min_memory_mb: 2048

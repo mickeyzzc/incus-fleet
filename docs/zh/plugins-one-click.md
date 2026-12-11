@@ -23,6 +23,24 @@ incus image copy quay:victoriametrics/victoria-logs:latest local: --alias vmlogs
 镜像本身不含数据目录卷；当前版本把数据写在实例根盘内（20GiB 默认值）。生产环境可再
 挂载独立数据卷。
 
+### 固定镜像指纹
+
+`:latest` 是浮动标签：重新导入一次就可能悄悄换掉实际运行的服务。为每个内置别名
+在 Fleet 配置中固定指纹：
+
+```yaml
+plugins:
+  pinned_images:
+    vm-oci: <64 位十六进制指纹>
+    vmlogs-oci: <64 位十六进制指纹>
+```
+
+用 `incus image list vm-oci -c f`（或 `incus image info vm-oci`）读取指纹。也可用
+环境变量 `INCUS_FLEET_PLUGINS_PINNED_IMAGES=vm-oci=<指纹>,vmlogs-oci=<指纹>`。
+安装时若别名解析到另一个指纹会失败，错误信息会列出两个指纹；调用方可以显式批准
+`image.digest` 接受变更。需要主动升级时：把新镜像复制到该别名，读取新指纹，更新
+固定值并重启 Fleet。社区包也可以在 `artifact.image.digest` 中声明同样的固定值。
+
 ## 安装时发生了什么
 
 1. 选择集群；节点留空时按“内存/存储压力取较大值，最小者胜出”的轻量调度算法自动选择；

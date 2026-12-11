@@ -147,6 +147,7 @@ export default {
       mountPoint: 'Mount point',
       permissionsTitle: 'What this plugin will take over',
       permissionsHint: 'Each effect below changes how fleet behaves. Read the consequence before approving.',
+      imageDigest: 'Pinned image fingerprint: {digest}',
       effectLabel: 'Effect',
       consequenceLabel: 'What it means',
       accept: 'I understand these effects and approve them',

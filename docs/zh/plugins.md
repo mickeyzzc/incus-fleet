@@ -68,6 +68,7 @@ artifact:
   image:
     source: registry                  # registry | local-tarball
     reference: example.com/plugins/victoria-metrics:1.0.0
+    digest: <64 位十六进制 sha256 指纹> # 可选固定值；不匹配则安装失败
     architectures: [amd64, arm64]
   size_hints:
     min_memory_mb: 2048

@@ -147,6 +147,7 @@ export default {
       mountPoint: '挂载点',
       permissionsTitle: '该插件将接管的职责',
       permissionsHint: '下列每项都会改变 fleet 的行为，批准前请阅读其后果。',
+      imageDigest: '固定的镜像指纹：{digest}',
       effectLabel: '影响',
       consequenceLabel: '具体后果',
       accept: '我已理解这些影响并批准',

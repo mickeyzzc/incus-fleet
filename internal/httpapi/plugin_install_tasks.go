@@ -85,14 +85,20 @@ func (a *API) submitInstallTask(w http.ResponseWriter, r *http.Request, req plug
 	// placeholder such as example.com/plugins/vmlogs:1.0.0. Prefer the catalog
 	// alias so the image step can find (or import) the real image.
 	image := manifest.Artifact.Image.Reference
-	if item, ok := a.findCatalogItem(manifest.ID); ok && strings.TrimSpace(item.Image) != "" {
-		image = item.Image
+	imageDigest := strings.TrimSpace(manifest.Artifact.Image.Digest)
+	if item, ok := a.findCatalogItem(manifest.ID); ok {
+		if strings.TrimSpace(item.Image) != "" {
+			image = item.Image
+		}
+		if strings.TrimSpace(item.ImageDigest) != "" {
+			imageDigest = item.ImageDigest
+		}
 	}
 	task, err := a.installer.Enqueue(r.Context(), plugininstall.Request{
 		PluginID: manifest.ID, Name: firstNonEmpty(req.Name, manifest.Name),
 		Manifest: *manifest, Cluster: req.Cluster, Member: req.Member, Instance: req.Instance,
 		ConnectOnly: req.ConnectOnly,
-		Image:       image, Network: req.Network,
+		Image:       image, ImageDigest: imageDigest, Network: req.Network,
 		LANAccess: req.LANAccess, LANListenIP: req.LANListenIP, LANPort: req.LANPort,
 		CPU: req.CPU, Memory: req.Memory, Disk: req.Disk, Upstream: req.Upstream,
 		TemplateValues: req.Values, DataDiskGB: req.DataDiskGB,

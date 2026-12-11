@@ -87,6 +87,14 @@ describe('PluginInstallWizard', () => {
     expect(wrapper.text()).toContain('Filesystem')
   })
 
+
+  it('shows the pinned image fingerprint on the permission step', async () => {
+    const digest = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789'
+    const wrapper = await render(catalog({ image_digest: digest }))
+    await button(wrapper, 'Next').trigger('click')
+    await button(wrapper, 'Next').trigger('click')
+    expect(wrapper.text()).toContain('Pinned image fingerprint: abcdef0123456789…')
+  })
   it('renders effects as human sentences with their consequences', async () => {
     const wrapper = await render()
     await button(wrapper, 'Next').trigger('click')

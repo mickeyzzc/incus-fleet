@@ -841,3 +841,41 @@ func TestProxyListenPolicyEnv(t *testing.T) {
 		t.Fatalf("managed VIPs = %#v", cfg.Instances.ProxyManagedVIPs)
 	}
 }
+
+func TestPluginPinnedImagesValidation(t *testing.T) {
+	digest := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	cfg := minimalConfig()
+	cfg.Plugins.Enabled = true
+	cfg.Plugins.Dir = "data/plugins"
+	cfg.Plugins.HealthInterval = "15s"
+	cfg.Plugins.PinnedImages = map[string]string{"vm-oci": digest}
+	cfg.applyDefaults()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate(pin) error = %v", err)
+	}
+
+	cfg.Plugins.PinnedImages = map[string]string{"vm-oci": "sha256:" + digest}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate(sha256 pin) error = %v", err)
+	}
+
+	for _, bad := range []string{"", "not-hex", strings.Repeat("a", 63), strings.Repeat("z", 64)} {
+		cfg.Plugins.PinnedImages = map[string]string{"vm-oci": bad}
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "pinned_images") {
+			t.Fatalf("Validate(pin %q) error = %v", bad, err)
+		}
+	}
+}
+
+func TestPluginPinnedImagesEnv(t *testing.T) {
+	path, _, _, _ := validConfig(t)
+	t.Setenv("INCUS_FLEET_AUTH_TOKEN", "")
+	t.Setenv("INCUS_FLEET_PLUGINS_PINNED_IMAGES", "vm-oci=abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Plugins.PinnedImages["vm-oci"] == "" {
+		t.Fatalf("pinned images = %#v", cfg.Plugins.PinnedImages)
+	}
+}

@@ -461,3 +461,21 @@ func TestResolvePluginImageListError(t *testing.T) {
 		t.Fatal("expected image list error")
 	}
 }
+
+func TestPluginCatalogPinsImageDigest(t *testing.T) {
+	digest := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	a := &API{pluginsConfig: config.PluginsConfig{
+		Enabled:      true,
+		PinnedImages: map[string]string{"vm-oci": digest},
+	}}
+	items := a.pluginCatalog()
+	if len(items) == 0 || items[0].ID != "vm" {
+		t.Fatalf("catalog = %#v", items)
+	}
+	if items[0].ImageDigest != digest {
+		t.Fatalf("vm image digest = %q", items[0].ImageDigest)
+	}
+	if items[1].ImageDigest != "" {
+		t.Fatalf("vmlogs should stay unpinned, got %q", items[1].ImageDigest)
+	}
+}

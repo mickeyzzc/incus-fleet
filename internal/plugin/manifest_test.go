@@ -21,6 +21,7 @@ artifact:
   image:
     source: registry
     reference: example.com/plugins/victoria-metrics:1.0.0
+    digest: abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
     architectures: [amd64, arm64]
   size_hints:
     min_memory_mb: 2048
@@ -77,6 +78,15 @@ permissions:
   fleet: [read:clusters, read:instances, read:agents]
 `
 
+func TestParseManifestRejectsBadImageDigest(t *testing.T) {
+	raw := strings.Replace(validManifestYAML,
+		"digest: abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+		"digest: not-a-fingerprint", 1)
+	if _, err := ParseManifest([]byte(raw)); err == nil || !strings.Contains(err.Error(), "digest") {
+		t.Fatalf("ParseManifest(bad digest) error = %v", err)
+	}
+}
+
 func TestParseManifestValid(t *testing.T) {
 	m, err := ParseManifest([]byte(validManifestYAML))
 	if err != nil {
@@ -106,6 +116,9 @@ func TestParseManifestValid(t *testing.T) {
 	}
 	if len(m.Install.Templates) != 2 {
 		t.Errorf("templates = %d, want 2", len(m.Install.Templates))
+	}
+	if m.Artifact.Image.Digest != "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" {
+		t.Errorf("artifact image digest = %q", m.Artifact.Image.Digest)
 	}
 	if m.Health.Endpoint != "/health" || m.Health.FailureThreshold != 5 {
 		t.Errorf("health = %+v", m.Health)
