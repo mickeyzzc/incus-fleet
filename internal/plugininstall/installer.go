@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -84,14 +85,17 @@ type TokenCreator interface {
 // Request is the durable install plan stored in HostTask.Plan. It contains no
 // secrets: the signing key and one-time token secret stay out of the database.
 type Request struct {
-	PluginID       string            `json:"id"`
-	Name           string            `json:"name,omitempty"`
-	Manifest       plugin.Manifest   `json:"manifest"`
-	Cluster        string            `json:"cluster,omitempty"`
-	Member         string            `json:"member,omitempty"`
-	Instance       string            `json:"instance,omitempty"`
-	ConnectOnly    bool              `json:"connect_only,omitempty"`
-	Image          string            `json:"image,omitempty"`
+	PluginID    string          `json:"id"`
+	Name        string          `json:"name,omitempty"`
+	Manifest    plugin.Manifest `json:"manifest"`
+	Cluster     string          `json:"cluster,omitempty"`
+	Member      string          `json:"member,omitempty"`
+	Instance    string          `json:"instance,omitempty"`
+	ConnectOnly bool            `json:"connect_only,omitempty"`
+	Image       string          `json:"image,omitempty"`
+	// ImageDigest is the pinned fingerprint the resolved image must match. It
+	// comes from the catalog (built-ins) or the manifest (packages).
+	ImageDigest    string            `json:"image_digest,omitempty"`
 	Network        string            `json:"network,omitempty"`
 	CPU            string            `json:"cpu,omitempty"`
 	Memory         string            `json:"memory,omitempty"`
@@ -290,6 +294,25 @@ func validateRequest(req Request, signingKey []byte) error {
 	}
 
 	return nil
+}
+
+// VerifyPinnedImage refuses an image whose fingerprint differs from the
+// operator's pin unless the install explicitly approves "image.digest".
+// Empty pins keep the legacy resolve-by-alias behavior.
+func VerifyPinnedImage(alias, expected, actual string, approvals []string) error {
+	expected = strings.TrimPrefix(strings.TrimSpace(expected), "sha256:")
+	if expected == "" {
+		return nil
+	}
+	if strings.EqualFold(expected, strings.TrimSpace(actual)) {
+		return nil
+	}
+	if slices.Contains(approvals, "image.digest") {
+		return nil
+	}
+
+	return fmt.Errorf("%w: image %q resolves to %s but is pinned to %s; refresh plugins.pinned_images or approve image.digest",
+		ErrInvalidRequest, alias, actual, expected)
 }
 
 // ManifestRaw is populated by the manifest loader when a signature has to be
@@ -570,6 +593,9 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 			if err != nil {
 				return fmt.Errorf("import image %q: %w", req.Image, err)
 			}
+		}
+		if err := VerifyPinnedImage(req.Image, req.ImageDigest, fingerprint, req.Approvals); err != nil {
+			return err
 		}
 		cp.Image = fingerprint
 	case 3: // data disk

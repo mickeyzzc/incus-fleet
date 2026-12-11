@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -80,6 +81,10 @@ type PluginsConfig struct {
 	// SigningKey is populated from INCUS_FLEET_PLUGINS_SIGNING_KEY so the
 	// secret never has to appear in a YAML file.
 	SigningKey string `yaml:"-"`
+	// PinnedImages maps an image alias (for example "vm-oci") to the Incus
+	// fingerprint the operator intends to run. An install whose alias resolves
+	// to another fingerprint fails unless the caller approves "image.digest".
+	PinnedImages map[string]string `yaml:"pinned_images"`
 	// Events is the opt-in inbound webhook endpoint for plugin-originated events.
 	Events PluginEventsConfig `yaml:"events"`
 }
@@ -426,6 +431,20 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("INCUS_FLEET_PLUGINS_SIGNING_KEY"); v != "" {
 		c.Plugins.SigningKey = v
 	}
+	if v := os.Getenv("INCUS_FLEET_PLUGINS_PINNED_IMAGES"); v != "" {
+		c.Plugins.PinnedImages = map[string]string{}
+		for _, part := range strings.Split(v, ",") {
+			alias, digest, ok := strings.Cut(strings.TrimSpace(part), "=")
+			if !ok {
+				continue
+			}
+			alias = strings.TrimSpace(alias)
+			digest = strings.TrimSpace(digest)
+			if alias != "" && digest != "" {
+				c.Plugins.PinnedImages[alias] = digest
+			}
+		}
+	}
 	if v := os.Getenv("INCUS_FLEET_PLUGINS_EVENTS_ENABLED"); v != "" {
 		c.Plugins.Events.Enabled = v == "1" || strings.EqualFold(v, "true")
 	}
@@ -671,6 +690,14 @@ func (p *PluginsConfig) validate() error {
 	if _, err := time.ParseDuration(p.HealthInterval); err != nil {
 		return fmt.Errorf("config: plugins.health_interval %q is not a duration", p.HealthInterval)
 	}
+	for alias, digest := range p.PinnedImages {
+		if strings.TrimSpace(alias) == "" {
+			return errors.New("config: plugins.pinned_images has an empty alias")
+		}
+		if err := validateImagePin(digest); err != nil {
+			return fmt.Errorf("config: plugins.pinned_images[%q]: %w", alias, err)
+		}
+	}
 	if p.Events.Enabled {
 		if !strings.HasPrefix(p.Events.Path, "/") {
 			return fmt.Errorf("config: plugins.events.path %q must be absolute", p.Events.Path)
@@ -721,6 +748,20 @@ func (p *PluginsConfig) validate() error {
 			}
 			seenPath[entry.UI.Path] = struct{}{}
 		}
+	}
+
+	return nil
+}
+
+// validateImagePin accepts an Incus fingerprint with an optional sha256:
+// prefix; a typo here would otherwise silently disable the digest check.
+func validateImagePin(value string) error {
+	digest := strings.TrimPrefix(strings.TrimSpace(value), "sha256:")
+	if len(digest) != 64 {
+		return fmt.Errorf("must be a 64-character sha256 fingerprint, got %q", value)
+	}
+	if _, err := hex.DecodeString(digest); err != nil {
+		return fmt.Errorf("must be a hex sha256 fingerprint: %w", err)
 	}
 
 	return nil

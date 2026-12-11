@@ -57,6 +57,9 @@ All notable changes to this project are documented here. The format follows
   managed-VIP) addresses, reserved infrastructure ports, and conflicts with
   other proxy devices or local host listeners. The Web UI offers protocol,
   member address and port instead of free text.
+- Plugin images can be pinned to an Incus fingerprint through
+  `plugins.pinned_images` (built-ins) or `artifact.image.digest` (packages). A
+  mismatching alias fails the install unless `image.digest` is approved.
 - Cluster joins validate `storage_source` against `storage.allowed_host_paths`
   (the same allowlist as disk and pool sources). The Web UI offers approved
   roots instead of free text, and the legacy `/srv/incus` default requires the

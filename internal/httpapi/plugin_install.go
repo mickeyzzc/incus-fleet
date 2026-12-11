@@ -19,6 +19,7 @@ import (
 	"github.com/mickeyzzc/incus-fleet/internal/config"
 	"github.com/mickeyzzc/incus-fleet/internal/instances"
 	"github.com/mickeyzzc/incus-fleet/internal/plugin"
+	"github.com/mickeyzzc/incus-fleet/internal/plugininstall"
 	"github.com/mickeyzzc/incus-fleet/internal/store"
 )
 
@@ -33,12 +34,15 @@ type pluginCatalogItem struct {
 	Wiring       string `json:"wiring"`
 	UpstreamHint string `json:"upstream_hint,omitempty"`
 	Image        string `json:"image,omitempty"`
-	DefaultCPU   string `json:"default_cpu,omitempty"`
-	DefaultMem   string `json:"default_memory,omitempty"`
-	DefaultDisk  string `json:"default_disk,omitempty"`
-	Network      string `json:"default_network,omitempty"`
-	Port         int    `json:"port,omitempty"`
-	HealthPath   string `json:"health_path,omitempty"`
+	// ImageDigest pins the alias to an Incus fingerprint. Empty means the
+	// catalog entry is unpinned.
+	ImageDigest string `json:"image_digest,omitempty"`
+	DefaultCPU  string `json:"default_cpu,omitempty"`
+	DefaultMem  string `json:"default_memory,omitempty"`
+	DefaultDisk string `json:"default_disk,omitempty"`
+	Network     string `json:"default_network,omitempty"`
+	Port        int    `json:"port,omitempty"`
+	HealthPath  string `json:"health_path,omitempty"`
 	// ArtifactURL is downloaded by the Fleet server and pushed into the
 	// instance, so guests do not need direct internet access.
 	ArtifactURL string `json:"artifact_url,omitempty"`
@@ -130,6 +134,9 @@ type pluginInstallRequest struct {
 	Disk     string `json:"disk,omitempty"`
 	Network  string `json:"network,omitempty"`
 	Upstream string `json:"upstream,omitempty"`
+	// Approvals carry explicit operator approvals, including "image.digest"
+	// when a pinned alias is allowed to resolve to a different fingerprint.
+	Approvals []string `json:"approvals,omitempty"`
 	// LAN access binds the service to an address on the operator's LAN.
 	LANAccess   bool   `json:"lan_access,omitempty"`
 	LANListenIP string `json:"lan_listen_ip,omitempty"`
@@ -151,6 +158,9 @@ func (a *API) pluginCatalog() []pluginCatalogItem {
 	for index := range items {
 		if m, ok := plugin.BuiltinManifest(items[index].ID); ok {
 			items[index].Effects = effectsFromManifest(m)
+		}
+		if pin := strings.TrimSpace(a.pluginsConfig.PinnedImages[items[index].Image]); pin != "" {
+			items[index].ImageDigest = pin
 		}
 	}
 	dir := strings.TrimSpace(a.pluginsConfig.Dir)
@@ -264,6 +274,7 @@ func catalogItemFromManifest(m *plugin.Manifest) pluginCatalogItem {
 		item.Wiring = wiring.Key
 		break
 	}
+	item.ImageDigest = m.Artifact.Image.Digest
 	if m.Artifact.Image.Reference != "" {
 		item.Image = m.Artifact.Image.Reference
 		item.DefaultCPU = fmt.Sprintf("%d", m.Install.Defaults.CPU)
@@ -389,6 +400,7 @@ func (a *API) installPluginAsTask(w http.ResponseWriter, r *http.Request, req pl
 		CPU: req.CPU, Memory: req.Memory, Disk: req.Disk,
 		Network: req.Network, Upstream: req.Upstream,
 		LANAccess: req.LANAccess, LANListenIP: req.LANListenIP, LANPort: req.LANPort,
+		Approvals: req.Approvals,
 	})
 }
 
@@ -441,6 +453,9 @@ func (a *API) provisionPlugin(
 	fingerprint, err := a.resolvePluginImage(clusterName, item.Image)
 	if err != nil {
 		return "", "", "", "", err
+	}
+	if err := plugininstall.VerifyPinnedImage(item.Image, item.ImageDigest, fingerprint, req.Approvals); err != nil {
+		return "", "", "", "", fmt.Errorf("%w: %v", instances.ErrInvalidRequest, err)
 	}
 
 	start := true

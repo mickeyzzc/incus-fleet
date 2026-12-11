@@ -8,6 +8,7 @@
 package plugin
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -91,8 +92,11 @@ type Artifact struct {
 
 // ImageArtifact points at the container image to deploy.
 type ImageArtifact struct {
-	Source        string   `yaml:"source" json:"source"`
-	Reference     string   `yaml:"reference" json:"reference"`
+	Source    string `yaml:"source" json:"source"`
+	Reference string `yaml:"reference" json:"reference"`
+	// Digest pins the image fingerprint (Incus reports SHA-256). When empty
+	// the alias is resolved without a pin, matching the legacy behavior.
+	Digest        string   `yaml:"digest,omitempty" json:"digest,omitempty"`
 	Architectures []string `yaml:"architectures" json:"architectures"`
 }
 
@@ -242,6 +246,15 @@ func (a *Artifact) validate() error {
 	}
 	if len(a.Image.Architectures) == 0 {
 		return fmt.Errorf("%w: artifact.image.architectures must list at least one architecture", ErrInvalidManifest)
+	}
+	if digest := strings.TrimSpace(a.Image.Digest); digest != "" {
+		raw := strings.TrimPrefix(digest, "sha256:")
+		if len(raw) != 64 {
+			return fmt.Errorf("%w: artifact.image.digest must be a 64-character sha256 fingerprint", ErrInvalidManifest)
+		}
+		if _, err := hex.DecodeString(raw); err != nil {
+			return fmt.Errorf("%w: artifact.image.digest must be hex: %v", ErrInvalidManifest, err)
+		}
 	}
 
 	return nil
