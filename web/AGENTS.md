@@ -1,6 +1,6 @@
 # Frontend agent guide
 
-Scope: `web/`. Read the root `docs/standards.md` first; this file adds repo-specific details.
+Scope: `web/`. Read the root `docs/en/standards.md` first; this file adds repo-specific details.
 
 ## Stack and commands
 

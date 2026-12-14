@@ -1,6 +1,6 @@
 # Backend agent guide
 
-Scope: `cmd/` and `internal/`. Read the root `docs/standards.md` first; this file adds
+Scope: `cmd/` and `internal/`. Read the root `docs/en/standards.md` first; this file adds
 repo-specific details for Go work.
 
 ## Package direction
