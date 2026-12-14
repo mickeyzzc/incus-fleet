@@ -567,6 +567,32 @@ bar (for example `2 / 4 leases`, `4 / 16 vCPU`) and a release button. Operators
 can list every lease at `GET /api/v1/leases` and reclaim a worker without the
 plugin's involvement.
 
+### Observability
+
+Fleet exports lease metrics through the telemetry ring buffer, so they reach the
+same remote-write target as the agent metrics and appear in the metrics query
+API:
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `fleet_plugin_lease_active` | gauge | `plugin` | workers alive now |
+| `fleet_plugin_lease_cpu_cores` | gauge | `plugin` | vCPU held by live workers |
+| `fleet_plugin_lease_memory_bytes` | gauge | `plugin` | memory held by live workers |
+| `fleet_plugin_lease_concurrency_limit` | gauge | `plugin` | manifest ceiling |
+| `fleet_plugin_lease_admissions_total` | counter | `plugin`, `result`, `reason` | admission outcomes |
+| `fleet_plugin_lease_admission_duration_seconds` | histogram | `plugin`, `result` | request to ready worker |
+| `fleet_plugin_lease_reaped_total` | counter | `plugin`, `result` | reaper runs |
+| `fleet_plugin_lease_reap_delay_seconds` | histogram | `plugin`, `result` | expiry to deletion |
+
+Counters and histograms cover the life of the fleet process; the plugin detail
+page labels them "since start". A restart resets them, while the gauges
+converge on the next 30-second scrape. PromQL examples:
+
+```promql
+sum by (plugin) (fleet_plugin_lease_active)
+histogram_quantile(0.95, sum by (le, plugin) (rate(fleet_plugin_lease_admission_duration_seconds_bucket[10m])))
+max by (plugin) (fleet_plugin_lease_reap_delay_seconds_sum / fleet_plugin_lease_reap_delay_seconds_count)
+```
 ### Scenarios the same contract covers
 
 | Scenario | Fields that carry it |

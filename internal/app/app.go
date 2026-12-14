@@ -27,6 +27,7 @@ import (
 	"github.com/mickeyzzc/incus-fleet/internal/guestagent"
 	"github.com/mickeyzzc/incus-fleet/internal/httpapi"
 	"github.com/mickeyzzc/incus-fleet/internal/instances"
+	"github.com/mickeyzzc/incus-fleet/internal/leasemetrics"
 	"github.com/mickeyzzc/incus-fleet/internal/logsquery"
 	"github.com/mickeyzzc/incus-fleet/internal/mesh"
 	"github.com/mickeyzzc/incus-fleet/internal/metricsquery"
@@ -365,8 +366,15 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger, opts ...O
 			Timeout:     parseDuration(cfg.Metrics.Query.Timeout, 15*time.Second),
 		})
 	}
+	leasePlugins := make([]string, 0)
+	for _, manifest := range registry.Manifests() {
+		if manifest.Capabilities.Leases.Declared() {
+			leasePlugins = append(leasePlugins, manifest.ID)
+		}
+	}
 	if ctx != nil {
 		go pushPluginMetrics(ctx, manager, st, logger)
+		go leasemetrics.Run(ctx, leaseService, leasePlugins, telemetryStore, logger)
 		go watchStorageAlerts(ctx, manager, instancesService, registry, cfg.Storage, logger)
 	}
 	var agentInstall *agentinstall.Handler
