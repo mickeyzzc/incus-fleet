@@ -1026,6 +1026,40 @@ export interface PluginEntry {
   /** Disposable workers this plugin holds; only present when it declares leases. */
   leases?: PluginLease[]
   lease_usage?: PluginLeaseUsage
+  /** Process-lifetime admission/reap counters, filtered to this plugin. */
+  lease_metrics?: PluginLeaseMetrics
+}
+
+export interface PluginLeaseMetrics {
+  admissions?: PluginLeaseAdmission[]
+  reaps?: PluginLeaseReap[]
+}
+
+export interface PluginLeaseBucket {
+  /** Upper bound; "+Inf" for the open-ended bucket. */
+  le: number | string
+  count: number
+}
+
+export interface PluginLeaseHistogram {
+  buckets?: PluginLeaseBucket[]
+  sum: number
+  count: number
+}
+
+export interface PluginLeaseAdmission {
+  plugin: string
+  result: string
+  reason?: string
+  count: number
+  duration: PluginLeaseHistogram
+}
+
+export interface PluginLeaseReap {
+  plugin: string
+  result: string
+  count: number
+  delay: PluginLeaseHistogram
 }
 
 /** One short-lived instance a plugin borrowed from fleet. */

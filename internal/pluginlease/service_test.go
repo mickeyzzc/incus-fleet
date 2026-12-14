@@ -32,6 +32,8 @@ func (f *fakeManifests) Get(id string) (plugin.Plugin, bool) {
 	return stubPlugin{manifest: manifest}, true
 }
 
+var errReap = errors.New("reap delete failed")
+
 type fakeOps struct {
 	created   []instances.CreateRequest
 	cloned    []instances.CloneRequest

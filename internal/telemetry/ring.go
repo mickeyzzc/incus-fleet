@@ -130,6 +130,74 @@ func (s *Store) Ingest(batch *agentpb.TelemetryBatch, cluster, member string) in
 	return added
 }
 
+// Record appends fleet-owned series to the ring and forwards the new points to
+// the remote-write sink. Agents use Ingest; core and plugin metrics use Record,
+// which applies the same name, label and retention rules without inventing an
+// agent identity.
+func (s *Store) Record(series []Series) int {
+	now := time.Now().UTC()
+	added := 0
+	recorded := make([]Series, 0, len(series))
+	for _, item := range series {
+		if !validName(item.Name) || len(item.Points) == 0 {
+			continue
+		}
+		labels := sanitizeLabels(item.Labels)
+		kind := "gauge"
+		if item.Type == "counter" {
+			kind = "counter"
+		}
+
+		points := make([]Sample, 0, len(item.Points))
+		for _, point := range item.Points {
+			at := point.At.UTC()
+			if at.IsZero() {
+				at = now
+			}
+			if now.Sub(at) > Retention || at.Sub(now) > 5*time.Minute {
+				continue
+			}
+			points = append(points, Sample{At: at, Value: point.Value})
+		}
+		if len(points) == 0 {
+			// Do not mint an empty ring for a series whose only samples were
+			// rejected; it would occupy the bounded series budget forever.
+			continue
+		}
+
+		s.mu.Lock()
+		key := seriesKey(item.Name, labels)
+		r, ok := s.series[key]
+		if !ok {
+			if len(s.series) >= s.maxSeries {
+				s.mu.Unlock()
+				continue
+			}
+			r = &ring{name: item.Name, labels: labels, kind: kind}
+			s.series[key] = r
+			s.order = append(s.order, key)
+		}
+		for _, point := range points {
+			r.append(point)
+		}
+		s.mu.Unlock()
+
+		added += len(points)
+		recorded = append(recorded, Series{
+			Name: item.Name, Labels: cloneLabels(labels), Type: kind, Points: points,
+		})
+	}
+
+	s.mu.RLock()
+	sink := s.sink
+	s.mu.RUnlock()
+	if sink != nil && len(recorded) > 0 {
+		sink(recorded)
+	}
+
+	return added
+}
+
 func (r *ring) append(sample Sample) {
 	if len(r.points) > 0 {
 		last := r.points[len(r.points)-1]

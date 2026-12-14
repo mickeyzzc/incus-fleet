@@ -234,6 +234,9 @@ export default {
     },
     leases: {
       hint: 'Disposable instances this plugin borrowed from fleet. A lease is deleted when it is released or its TTL expires; the worker never receives a fleet credential.',
+      metricsAdmissions: '{ok} admitted · {rejected} rejected since start',
+      metricsLatency: 'average admission {value}',
+      metricsReaps: '{count} reaped · average delay {value}',
       usage: '{active} / {max} leases',
       cpuUsage: '{used} / {max} vCPU',
       memoryUsage: '{used} / {max} memory',

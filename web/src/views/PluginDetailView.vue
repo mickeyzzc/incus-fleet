@@ -146,6 +146,39 @@ const hasStorageConfig = computed(() =>
 
 const leaseUsage = computed(() => entry.value?.lease_usage)
 
+const leaseAdmissions = computed(() => {
+  const entries = entry.value?.lease_metrics?.admissions ?? []
+  let ok = 0
+  let rejected = 0
+  let durationSum = 0
+  let durationCount = 0
+  for (const entry of entries) {
+    if (entry.result === 'ok') ok += entry.count
+    else rejected += entry.count
+    durationSum += entry.duration?.sum ?? 0
+    durationCount += entry.duration?.count ?? 0
+  }
+  return { ok, rejected, average: durationCount > 0 ? durationSum / durationCount : 0 }
+})
+
+const leaseReaps = computed(() => {
+  const entries = entry.value?.lease_metrics?.reaps ?? []
+  let reaped = 0
+  let delaySum = 0
+  let delayCount = 0
+  for (const entry of entries) {
+    reaped += entry.count
+    delaySum += entry.delay?.sum ?? 0
+    delayCount += entry.delay?.count ?? 0
+  }
+  return { reaped, average: delayCount > 0 ? delaySum / delayCount : 0 }
+})
+
+function formatDuration(seconds: number): string {
+  if (seconds < 1) return `${Math.round(seconds * 1000)} ms`
+  return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`
+}
+
 function leaseActive(state: PluginLease['state']): boolean {
   return state === 'provisioning' || state === 'running'
 }
@@ -329,6 +362,11 @@ async function releaseLease(lease: PluginLease): Promise<void> {
                 }) }}
               </span>
             </div>
+            <p v-if="entry.lease_metrics" class="muted lease-metrics">
+              {{ t('plugins.leases.metricsAdmissions', { ok: leaseAdmissions.ok, rejected: leaseAdmissions.rejected }) }}
+              · {{ t('plugins.leases.metricsLatency', { value: formatDuration(leaseAdmissions.average) }) }}
+              · {{ t('plugins.leases.metricsReaps', { count: leaseReaps.reaped, value: formatDuration(leaseReaps.average) }) }}
+            </p>
             <table v-if="entry.leases?.length" class="wiring-table lease-table">
               <thead>
                 <tr>
@@ -431,6 +469,7 @@ async function releaseLease(lease: PluginLease): Promise<void> {
 .event-kind { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--el-fill-color-light); }
 .event-kind.error { color: var(--el-color-danger); }
 .lease-usage { display: flex; flex-wrap: wrap; gap: 16px; margin: 8px 0 12px; font-size: 13px; color: var(--el-text-color-regular); }
+.lease-metrics { margin: 0 0 12px; }
 .lease-table td { vertical-align: top; }
 .lease-state { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--el-fill-color-light); }
 .lease-state.is-running { color: var(--el-color-success); }

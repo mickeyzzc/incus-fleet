@@ -107,6 +107,7 @@ type Service struct {
 	manifests ManifestSource
 	ops       InstanceOps
 	cfg       Config
+	metrics   *metrics
 }
 
 // New builds a lease service. Defaults keep a misconfigured caller safe: a
@@ -128,7 +129,7 @@ func New(st Store, manifests ManifestSource, ops InstanceOps, cfg Config) *Servi
 		cfg.ReapInterval = 30 * time.Second
 	}
 
-	return &Service{store: st, manifests: manifests, ops: ops, cfg: cfg}
+	return &Service{store: st, manifests: manifests, ops: ops, cfg: cfg, metrics: newMetrics()}
 }
 
 // Enabled reports whether leases are switched on.
@@ -136,8 +137,16 @@ func (s *Service) Enabled() bool { return s.cfg.Enabled }
 
 // Create admits, records and provisions one lease. A repeated idempotency key
 // returns the original lease instead of minting a second worker.
-func (s *Service) Create(ctx context.Context, pluginID string, req Request) (*store.PluginLease, error) {
+func (s *Service) Create(ctx context.Context, pluginID string, req Request) (lease *store.PluginLease, err error) {
 	pluginID = strings.TrimSpace(pluginID)
+	started := s.cfg.Clock()
+	defer func() {
+		result, reason := ResultOK, ""
+		if err != nil {
+			result, reason = ResultRejected, admissionReason(err)
+		}
+		s.metrics.observeAdmission(pluginID, result, reason, s.cfg.Clock().Sub(started).Seconds())
+	}()
 	if !s.cfg.Enabled {
 		return nil, ErrDisabled
 	}
@@ -168,7 +177,7 @@ func (s *Service) Create(ctx context.Context, pluginID string, req Request) (*st
 	now := s.cfg.Clock().UTC()
 	ttl := req.effectiveTTL(capability, s.cfg.MaxTTL)
 	id := store.NewID()
-	lease := &store.PluginLease{
+	lease = &store.PluginLease{
 		ID:             id,
 		PluginID:       pluginID,
 		Purpose:        strings.TrimSpace(req.Purpose),
@@ -288,6 +297,11 @@ func (s *Service) Reap(ctx context.Context) (int, error) {
 			// usage stays honest until the instance is really gone.
 			_ = s.store.UpdatePluginLeaseState(ctx, lease.ID, lease.State,
 				"reap failed: "+err.Error(), time.Time{})
+			delay := now.Sub(lease.ExpiresAt).Seconds()
+			if delay < 0 {
+				delay = 0
+			}
+			s.metrics.observeReap(lease.PluginID, "error", delay)
 			s.cfg.Logger.Warn("plugin lease reap failed",
 				"plugin", lease.PluginID, "lease", lease.ID, "error", err)
 			continue
@@ -297,6 +311,11 @@ func (s *Service) Reap(ctx context.Context) (int, error) {
 		}
 		lease.State = store.PluginLeaseExpired
 		lease.ReleasedAt = now
+		delay := now.Sub(lease.ExpiresAt).Seconds()
+		if delay < 0 {
+			delay = 0
+		}
+		s.metrics.observeReap(lease.PluginID, ResultOK, delay)
 		s.audit(ctx, lease, "plugin.lease.expire", "ok", "ttl expired")
 		s.publish(ctx, plugin.EventLeaseExpired, lease.ID)
 		reaped++
@@ -323,6 +342,12 @@ func (s *Service) RunReaper(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// MetricsSnapshot returns a copy of the admission and reaper counters that
+// fleet exports through the telemetry ring buffer.
+func (s *Service) MetricsSnapshot() MetricsSnapshot {
+	return s.metrics.snapshot()
 }
 
 // Usage reports the budget a plugin consumes and the manifest ceiling.

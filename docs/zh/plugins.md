@@ -442,6 +442,28 @@ Worker 以 `ephemeral: true` 创建，停机即由 Incus 删除；TTL 到期后�
 
 插件详情页新增**租约**页签：进行中的 worker、预算条（例如 `2 / 4 个租约`、`4 / 16 vCPU`）以及释放按钮。运维方也可用 `GET /api/v1/leases` 查看全部租约，并在不经过插件的情况下强制回收。
 
+### 可观测性
+
+fleet 通过遥测环形缓冲区导出租约指标，因此它们与 agent 指标走同一个 remote-write 目标，也能在指标查询 API 中查到：
+
+| 指标 | 类型 | 标签 | 含义 |
+| --- | --- | --- | --- |
+| `fleet_plugin_lease_active` | gauge | `plugin` | 当前存活的 worker 数 |
+| `fleet_plugin_lease_cpu_cores` | gauge | `plugin` | 存活 worker 占用的 vCPU |
+| `fleet_plugin_lease_memory_bytes` | gauge | `plugin` | 存活 worker 占用的内存 |
+| `fleet_plugin_lease_concurrency_limit` | gauge | `plugin` | 清单声明的并发上限 |
+| `fleet_plugin_lease_admissions_total` | counter | `plugin`、`result`、`reason` | 准入结果 |
+| `fleet_plugin_lease_admission_duration_seconds` | histogram | `plugin`、`result` | 从请求到 worker 可用 |
+| `fleet_plugin_lease_reaped_total` | counter | `plugin`、`result` | 回收次数 |
+| `fleet_plugin_lease_reap_delay_seconds` | histogram | `plugin`、`result` | 到期到删除的延迟 |
+
+计数器与直方图是进程生命周期的，插件详情页标注为“启动以来”；重启会归零，gauge 会在下一次 30 秒采集时收敛。PromQL 示例：
+
+```promql
+sum by (plugin) (fleet_plugin_lease_active)
+histogram_quantile(0.95, sum by (le, plugin) (rate(fleet_plugin_lease_admission_duration_seconds_bucket[10m])))
+max by (plugin) (fleet_plugin_lease_reap_delay_seconds_sum / fleet_plugin_lease_reap_delay_seconds_count)
+```
 ### 同一契约覆盖的场景
 
 | 场景 | 承载它的字段 |

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mickeyzzc/incus-fleet/internal/auth"
+	"github.com/mickeyzzc/incus-fleet/internal/config"
 	"github.com/mickeyzzc/incus-fleet/internal/instances"
 	"github.com/mickeyzzc/incus-fleet/internal/plugin"
 	"github.com/mickeyzzc/incus-fleet/internal/pluginlease"
@@ -74,13 +75,24 @@ func newLeaseFixture(t *testing.T, authn *auth.Authenticator) (*apiFixture, *lea
 	fakes := &leaseFakes{manifests: map[string]plugin.Manifest{
 		"runner": leaseHTTPManifest("runner", leaseHTTPCapability()),
 		"plain":  leaseHTTPManifest("plain", plugin.LeasesCapability{}),
+		"scanner": leaseHTTPManifest("scanner", plugin.LeasesCapability{
+			Images: []string{"scanner-amd64"}, MaxConcurrent: 2,
+			MaxCPU: 4, MaxMemoryMB: 4096, MaxTTLSeconds: 900, NamePrefix: "scan",
+		}),
 	}}
 	f := newAPIFixtureWithDeps(t, &incusfake.Server{}, &incusfake.Server{}, authn, func(d *Deps) {
+		d.Plugins = config.PluginsConfig{Enabled: true}
 		if err := d.Store.CreateInstalledPlugin(context.Background(), &store.InstalledPlugin{
 			ID: "runner", Name: "Runner", Upstream: "http://192.0.2.10:8080",
 			UIPath: "/plugin/runner", Role: "viewer", Cluster: "c1", Enabled: true,
 		}); err != nil {
 			t.Fatalf("create installed plugin: %v", err)
+		}
+		if err := d.Store.CreateInstalledPlugin(context.Background(), &store.InstalledPlugin{
+			ID: "scanner", Name: "Scanner", Upstream: "http://192.0.2.11:8080",
+			UIPath: "/plugin/scanner", Role: "viewer", Cluster: "c1", Enabled: true,
+		}); err != nil {
+			t.Fatalf("create installed scanner: %v", err)
 		}
 		d.Leases = pluginlease.New(d.Store, fakes, fakes, pluginlease.Config{
 			Enabled: true, Network: "incusbr0", StoragePool: "default",
@@ -153,6 +165,57 @@ func TestPluginLeaseRoutes(t *testing.T) {
 	all := f.request(t, http.MethodGet, "/api/v1/leases", nil, cookie, "")
 	if all.Code != http.StatusOK {
 		t.Fatalf("all leases = %d", all.Code)
+	}
+
+	// The detail endpoint carries the process-lifetime counters; the +Inf
+	// histogram bucket must serialise as "+Inf", not fail the whole response.
+	detail := f.request(t, http.MethodGet, "/api/v1/plugins/runner", nil, cookie, "")
+	if detail.Code != http.StatusOK {
+		t.Fatalf("detail = %d body=%s", detail.Code, detail.Body.String())
+	}
+	var descriptor struct {
+		LeaseMetrics *pluginlease.MetricsSnapshot `json:"lease_metrics"`
+	}
+	if err := json.Unmarshal(detail.Body.Bytes(), &descriptor); err != nil {
+		t.Fatal(err)
+	}
+	if descriptor.LeaseMetrics == nil || len(descriptor.LeaseMetrics.Admissions) == 0 {
+		t.Fatalf("lease metrics = %#v", descriptor.LeaseMetrics)
+	}
+	if descriptor.LeaseMetrics.Admissions[0].Count == 0 {
+		t.Fatalf("admission count = %#v", descriptor.LeaseMetrics.Admissions[0])
+	}
+}
+
+// TestLeaseAPIServesSecondConsumer drives the HTTP contract as a non-CI
+// controller would: a scan worker is requested with a purpose and an
+// annotation, listed, then released.
+func TestLeaseAPIServesSecondConsumer(t *testing.T) {
+	f, _ := newLeaseFixture(t, nil)
+	cookie := f.login(t)
+
+	created := f.request(t, http.MethodPost, "/api/v1/plugins/scanner/leases", map[string]any{
+		"image": "scanner-amd64", "cpu": 1, "memory_mb": 512, "ttl_seconds": 300,
+		"purpose": "scan", "annotations": map[string]string{"subnet": "192.0.2.0/24"},
+	}, cookie, "")
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create = %d body=%s", created.Code, created.Body.String())
+	}
+	var lease leaseView
+	if err := json.Unmarshal(created.Body.Bytes(), &lease); err != nil {
+		t.Fatal(err)
+	}
+	if lease.Purpose != "scan" || lease.Annotations["subnet"] != "192.0.2.0/24" {
+		t.Fatalf("lease = %#v", lease)
+	}
+
+	listed := f.request(t, http.MethodGet, "/api/v1/plugins/scanner/leases", nil, cookie, "")
+	if listed.Code != http.StatusOK {
+		t.Fatalf("list = %d", listed.Code)
+	}
+	released := f.request(t, http.MethodDelete, "/api/v1/leases/"+lease.ID+"?force=1", nil, cookie, "")
+	if released.Code != http.StatusNoContent {
+		t.Fatalf("operator release = %d body=%s", released.Code, released.Body.String())
 	}
 }
 

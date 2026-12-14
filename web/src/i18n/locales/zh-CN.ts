@@ -234,6 +234,9 @@ export default {
     },
     leases: {
       hint: '插件从 fleet 借用的临时实例。释放或 TTL 到期后实例会被删除，worker 不会拿到 fleet 凭据。',
+      metricsAdmissions: '启动以来：受理 {ok} 次 · 拒绝 {rejected} 次',
+      metricsLatency: '平均创建耗时 {value}',
+      metricsReaps: '回收 {count} 次 · 平均延迟 {value}',
       usage: '{active} / {max} 个租约',
       cpuUsage: '{used} / {max} vCPU',
       memoryUsage: '{used} / {max} 内存',

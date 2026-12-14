@@ -174,6 +174,22 @@ describe('PluginDetailView', () => {
         ttl_seconds: 600, state: 'running', created_at: '2026-12-14T10:00:00Z',
         expires_at: '2026-12-14T10:10:00Z',
       }],
+      lease_metrics: {
+        admissions: [
+          {
+            plugin: 'vm', result: 'ok', count: 5,
+            duration: { sum: 5, count: 5, buckets: [{ le: 1, count: 5 }, { le: '+Inf', count: 5 }] },
+          },
+          {
+            plugin: 'vm', result: 'rejected', reason: 'quota', count: 1,
+            duration: { sum: 1, count: 1, buckets: [{ le: '+Inf', count: 1 }] },
+          },
+        ],
+        reaps: [{
+          plugin: 'vm', result: 'ok', count: 2,
+          delay: { sum: 90, count: 2, buckets: [{ le: 60, count: 1 }, { le: '+Inf', count: 2 }] },
+        }],
+      },
     }))
     const { wrapper } = await render()
     await tab(wrapper, 'Leases').trigger('click')
@@ -183,6 +199,9 @@ describe('PluginDetailView', () => {
     expect(text).toContain('1 / 2 leases')
     expect(text).toContain('2 / 8 vCPU')
     expect(text).toContain('2 GiB / 8 GiB')
+    expect(text).toContain('5 admitted · 1 rejected since start')
+    expect(text).toContain('average admission 1.0 s')
+    expect(text).toContain('2 reaped · average delay 45 s')
     expect(text).toContain('Running')
 
     const release = wrapper.findAll('button').find((button) => button.text().includes('Release'))

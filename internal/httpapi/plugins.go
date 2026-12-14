@@ -34,8 +34,9 @@ type pluginView struct {
 	Events        []pluginEventView  `json:"events,omitempty"`
 	HealthHistory []pluginHealthView `json:"health_history,omitempty"`
 	// Leases and LeaseUsage drive the detail view's leases tab.
-	Leases     []leaseView        `json:"leases,omitempty"`
-	LeaseUsage *pluginlease.Usage `json:"lease_usage,omitempty"`
+	Leases       []leaseView                  `json:"leases,omitempty"`
+	LeaseUsage   *pluginlease.Usage           `json:"lease_usage,omitempty"`
+	LeaseMetrics *pluginlease.MetricsSnapshot `json:"lease_metrics,omitempty"`
 }
 
 type pluginWiringView struct {
@@ -198,6 +199,12 @@ func (a *API) decoratePluginView(r *http.Request, view *pluginView) error {
 			return err
 		}
 		view.LeaseUsage = &usage
+		// Process-lifetime counters; the UI labels them as "since start" so a
+		// restart does not look like lost history.
+		metrics := a.leases.MetricsSnapshot().ForPlugin(view.ID)
+		if len(metrics.Admissions) > 0 || len(metrics.Reaps) > 0 {
+			view.LeaseMetrics = &metrics
+		}
 	}
 	// OCI service plugins expose their effective storage limits so the
 	// configuration tab can show and edit them.
