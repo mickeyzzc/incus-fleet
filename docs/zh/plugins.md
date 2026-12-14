@@ -442,6 +442,17 @@ Worker 以 `ephemeral: true` 创建，停机即由 Incus 删除；TTL 到期后�
 
 插件详情页新增**租约**页签：进行中的 worker、预算条（例如 `2 / 4 个租约`、`4 / 16 vCPU`）以及释放按钮。运维方也可用 `GET /api/v1/leases` 查看全部租约，并在不经过插件的情况下强制回收。
 
+### 同一契约覆盖的场景
+
+| 场景 | 承载它的字段 |
+| --- | --- |
+| CI 任务（runner manager） | image 或 `clone_from`、`ttl_seconds`、每个任务一个幂等键 |
+| 按需转码/导出 | image、cpu/内存、ttl、`purpose` |
+| 突发扫描/拨测 | `max_concurrent`、ttl、用 annotations 标注目标 |
+| 一次性构建/打包 | 预装工具链的 image、磁盘大小 |
+| 一次性测试 VM | `clone_from` 模板、ttl |
+
+不适用的场景（GPU、host 设备、常驻服务）按设计直接拒绝，而不是靠加字段硬塞：它们属于受管插件实例，不属于租约。
 ### 参考实现
 
 - `plugins/examples/runner-manager/`：每个排队的 Gitea 任务拉起一个 worker。管理器铸造仓库级注册令牌，创建租约，并通过一次性 claim 交给 worker。

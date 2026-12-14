@@ -567,6 +567,19 @@ bar (for example `2 / 4 leases`, `4 / 16 vCPU`) and a release button. Operators
 can list every lease at `GET /api/v1/leases` and reclaim a worker without the
 plugin's involvement.
 
+### Scenarios the same contract covers
+
+| Scenario | Fields that carry it |
+| --- | --- |
+| CI job (runner manager) | image or `clone_from`, `ttl_seconds`, one idempotency key per job |
+| On-demand transcode or export | image, cpu/memory, ttl, `purpose` |
+| Burst scan or probe | `max_concurrent`, ttl, annotations naming the target |
+| One-off build or packaging | image with the toolchain baked in, disk size |
+| Disposable test VM | `clone_from` a template, ttl |
+
+Scenarios that do not fit (GPU, host devices, long-lived services) are rejected
+by design rather than by adding fields: they belong to a managed plugin
+instance, not to a lease.
 ### Reference implementations
 
 - `plugins/examples/runner-manager/` — one Gitea Actions worker per queued job.
