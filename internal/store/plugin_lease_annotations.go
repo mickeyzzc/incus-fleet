@@ -5,10 +5,6 @@ import (
 	"strings"
 )
 
-// leaseAnnotationLimit bounds the escape hatch: a few short labels, nothing
-// that can smuggle a secret or blow up the detail payload.
-const leaseAnnotationLimit = 8
-
 func encodeLeaseAnnotations(values map[string]string) string {
 	if len(values) == 0 {
 		return ""

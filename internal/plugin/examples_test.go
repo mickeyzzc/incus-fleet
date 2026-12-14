@@ -22,7 +22,7 @@ func TestExampleManifestsParse(t *testing.T) {
 			continue
 		}
 		path := filepath.Join(root, entry.Name(), "manifest.yaml")
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) //nolint:gosec // repository fixture, not user input
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
