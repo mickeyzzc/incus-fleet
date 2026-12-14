@@ -227,6 +227,7 @@ func sessionScopes(session auth.Session) auth.Scopes {
 			auth.ScopeReadPlugins,
 			auth.ScopeReadAssets, auth.ScopeWriteAssets,
 			auth.ScopeReadMigrations, auth.ScopeWriteMigrations,
+			auth.ScopeReadLeases, auth.ScopeWriteLeases,
 			auth.ScopeReadOwnTokens,
 		}
 	default:

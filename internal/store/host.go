@@ -418,6 +418,18 @@ func (s *SQLStore) AppendHostTaskEvent(ctx context.Context, event *HostTaskEvent
 	if event.At.IsZero() {
 		event.At = time.Now().UTC()
 	}
+	// Keep a task's events strictly ordered. Task progress is read back in
+	// insertion order, and a coarse platform clock can otherwise tie two
+	// checkpoints and reorder them by random id.
+	var latest int64
+	if err := s.db.QueryRowContext(ctx, s.rebind(
+		`SELECT COALESCE(MAX(at), 0) FROM host_task_events WHERE task_id = ?`),
+		event.TaskID).Scan(&latest); err != nil {
+		return fmt.Errorf("store: read latest host task event: %w", err)
+	}
+	if nanos := unixNanos(event.At); nanos <= latest {
+		event.At = time.Unix(0, latest+1).UTC()
+	}
 	const query = `INSERT INTO host_task_events (id, task_id, at, state, message, data)
 		VALUES (?, ?, ?, ?, ?, ?)`
 	if _, err := s.db.ExecContext(ctx, s.rebind(query),

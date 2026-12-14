@@ -126,6 +126,15 @@ Coverage is a floor, not a goal. Assert behavior and error paths, not implementa
   error text must stay safe to disclose.
 - Keep dependencies current; review security advisories for Go and npm packages.
 
+## Plugin compute
+
+- A plugin that needs to run work in a guest uses the lease API. Holding an
+  Incus credential inside a plugin is forbidden, even as a temporary fix.
+- Lease settings need a default, validation and a test, like any other config.
+- Quota is checked in the same transaction as the insert. A handler maps quota
+  and validation failures to 4xx codes; 5xx is reserved for real faults.
+- An ephemeral worker must not receive fleet credentials, and its image must be
+  on the manifest allowlist.
 ## Documentation standards
 
 - English is the default language. Root `README.md` and `docs/en/*.md` are canonical.

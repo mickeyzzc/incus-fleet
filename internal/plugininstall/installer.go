@@ -789,8 +789,14 @@ func (i *Installer) runStep(ctx context.Context, req *Request, cp *checkpoint, s
 			if userID == "" {
 				userID = auth.BootstrapUserID
 			}
+			// A plugin that asks for instance leases needs the matching
+			// scopes; everything else stays on the read-only plugin grant.
+			scopes := []auth.Scope{auth.ScopeReadPlugins}
+			if req.Manifest.Capabilities.Leases.Declared() {
+				scopes = append(scopes, auth.ScopeReadLeases, auth.ScopeWriteLeases)
+			}
 			token, _, err := i.cfg.Auth.CreateAPIToken(ctx, auth.CreateTokenRequest{
-				Name: "plugin-" + req.PluginID, Scopes: []auth.Scope{auth.ScopeReadPlugins},
+				Name: "plugin-" + req.PluginID, Scopes: scopes,
 				PluginID: req.PluginID, InstanceID: cp.Instance,
 				UserID: userID, Username: owner,
 			})

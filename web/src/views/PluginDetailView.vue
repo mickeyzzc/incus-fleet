@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
+import type { PluginLease } from '@/api/types'
 import PluginStateBlock from '@/components/PluginStateBlock.vue'
 import PluginTaskPanel from '@/components/PluginTaskPanel.vue'
 import { useVisiblePolling } from '@/composables/useInstanceActions'
@@ -34,13 +35,21 @@ const partialDescriptor = computed(() => Boolean(entry.value) && (
 const icon = computed(() => pluginIcon(entry.value?.ui.icon))
 const navPath = computed(() => entry.value?.ui.path ?? '')
 const canUninstall = computed(() => Boolean(entry.value) && typedName.value === entry.value?.name)
-const tabs = [
-  { key: 'overview', labelKey: 'plugins.detail.tabOverview' },
-  { key: 'configuration', labelKey: 'plugins.detail.tabConfiguration' },
-  { key: 'wiring', labelKey: 'plugins.detail.tabWiring' },
-  { key: 'events', labelKey: 'plugins.detail.tabEvents' },
-  { key: 'danger', labelKey: 'plugins.detail.tabDanger' },
-] as const
+// The leases tab only exists for plugins that declare the capability: the
+// server omits lease_usage otherwise, so no dead tab appears.
+const tabs = computed(() => {
+  const items = [
+    { key: 'overview', labelKey: 'plugins.detail.tabOverview' },
+    { key: 'configuration', labelKey: 'plugins.detail.tabConfiguration' },
+    { key: 'wiring', labelKey: 'plugins.detail.tabWiring' },
+    { key: 'events', labelKey: 'plugins.detail.tabEvents' },
+  ]
+  if (entry.value?.lease_usage) {
+    items.push({ key: 'leases', labelKey: 'plugins.detail.tabLeases' })
+  }
+  items.push({ key: 'danger', labelKey: 'plugins.detail.tabDanger' })
+  return items
+})
 
 function state(): 'forbidden' | 'loading' | 'error' | 'empty' | 'ready' {
   if (!auth.canAdmin) return 'forbidden'
@@ -134,6 +143,30 @@ function configLabel(key: string): string {
 
 const hasStorageConfig = computed(() =>
   Object.keys(configValues).some((key) => key.startsWith('storage.')))
+
+const leaseUsage = computed(() => entry.value?.lease_usage)
+
+function leaseActive(state: PluginLease['state']): boolean {
+  return state === 'provisioning' || state === 'running'
+}
+
+function leaseStateLabel(state: PluginLease['state']): string {
+  const key = `plugins.leases.state.${state}`
+  return te(key) ? t(key) : state
+}
+
+function formatMemory(memoryMB: number): string {
+  if (memoryMB >= 1024) {
+    const gib = memoryMB / 1024
+    return `${Number.isInteger(gib) ? gib : gib.toFixed(1)} GiB`
+  }
+  return `${memoryMB} MiB`
+}
+
+async function releaseLease(lease: PluginLease): Promise<void> {
+  if (!entry.value) return
+  await plugins.releaseLease(entry.value.id, lease.id)
+}
 </script>
 
 <template>
@@ -283,6 +316,57 @@ const hasStorageConfig = computed(() =>
             <p v-else class="muted">{{ t('plugins.detail.noWiring') }}</p>
           </div>
 
+          <div v-else-if="tab.key === 'leases'" class="detail-block">
+            <p class="muted">{{ t('plugins.leases.hint') }}</p>
+            <p v-if="plugins.leaseError" class="action-error" role="alert">{{ plugins.leaseError }}</p>
+            <div v-if="leaseUsage" class="lease-usage">
+              <span>{{ t('plugins.leases.usage', { active: leaseUsage.active, max: leaseUsage.max_concurrent ?? '∞' }) }}</span>
+              <span>{{ t('plugins.leases.cpuUsage', { used: leaseUsage.cpu, max: leaseUsage.max_cpu ?? '∞' }) }}</span>
+              <span>
+                {{ t('plugins.leases.memoryUsage', {
+                  used: formatMemory(leaseUsage.memory_mb),
+                  max: leaseUsage.max_memory_mb ? formatMemory(leaseUsage.max_memory_mb) : '∞',
+                }) }}
+              </span>
+            </div>
+            <table v-if="entry.leases?.length" class="wiring-table lease-table">
+              <thead>
+                <tr>
+                  <th>{{ t('plugins.leases.instance') }}</th>
+                  <th>{{ t('plugins.leases.stateLabel') }}</th>
+                  <th>{{ t('plugins.leases.size') }}</th>
+                  <th>{{ t('plugins.leases.expires') }}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="lease in entry.leases" :key="lease.id">
+                  <td>
+                    <strong>{{ lease.instance }}</strong>
+                    <small class="muted">{{ lease.purpose || lease.image }}</small>
+                  </td>
+                  <td>
+                    <span class="lease-state" :class="`is-${lease.state}`">{{ leaseStateLabel(lease.state) }}</span>
+                    <small v-if="lease.detail" class="muted">{{ lease.detail }}</small>
+                  </td>
+                  <td>{{ lease.cpu }} vCPU · {{ formatMemory(lease.memory_mb) }}</td>
+                  <td class="muted">{{ lease.expires_at }}</td>
+                  <td>
+                    <el-button
+                      link
+                      type="danger"
+                      :disabled="!leaseActive(lease.state)"
+                      @click="releaseLease(lease)"
+                    >
+                      {{ t('plugins.leases.release') }}
+                    </el-button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-else class="muted">{{ t('plugins.leases.empty') }}</p>
+          </div>
+
           <div v-else-if="tab.key === 'events'" class="detail-block">
             <ul v-if="entry.events?.length" class="event-list">
               <li v-for="(event, index) in entry.events" :key="index">
@@ -346,6 +430,13 @@ const hasStorageConfig = computed(() =>
 .wiring-table small { display: block; font-size: 11px; }
 .event-kind { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--el-fill-color-light); }
 .event-kind.error { color: var(--el-color-danger); }
+.lease-usage { display: flex; flex-wrap: wrap; gap: 16px; margin: 8px 0 12px; font-size: 13px; color: var(--el-text-color-regular); }
+.lease-table td { vertical-align: top; }
+.lease-state { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--el-fill-color-light); }
+.lease-state.is-running { color: var(--el-color-success); }
+.lease-state.is-provisioning { color: var(--el-color-primary); }
+.lease-state.is-failed { color: var(--el-color-danger); }
+.lease-state.is-expired { color: var(--el-color-warning); }
 .danger-zone { border: 1px solid var(--el-color-danger-light-4); border-radius: 8px; padding: 16px; }
 .danger-zone h4 { color: var(--el-color-danger); margin-top: 0; }
 .danger-confirm { display: grid; gap: 6px; max-width: 320px; margin: 12px 0; font-size: 13px; }

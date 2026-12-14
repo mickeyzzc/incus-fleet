@@ -401,6 +401,9 @@ token 鉴权。令牌管理由 `read:own-tokens` 保护，
 - **P3 —— 数据驱动 UI。** ✅ **已完成。** 插件 store + `router.addRoute`、`PluginPage.vue`、图标映射、i18n 合并；侧栏单入口与徽标；商店/已安装双视图；三步安装向导、任务面板、固定五标签详情页、统一状态词；按 §8.1 提供加载/空/错误/无权限状态。
 - **P4 —— 事件与按需遥测。** ✅ **已完成。** agent、host task、迁移与实例状态事件会分发给已注册订阅者；出站签名 webhook、按需启用的入站 `POST /api/v1/plugins/events` 与 `GET /api/v1/logs/query` 代理已上线。日志上报与日志检索默认关闭，只有已安装插件的 `logs.query_url` 接线启用检索代理。Rust agent 的遥测 envelope 未改动。
 - **P5 —— 首批插件与商店。** ✅ **已完成。** `vm`、`vmlogs`、`hive`、`bell` 的内置描述符；MiBeeNVR 社区示例；`scripts/pack-plugin.sh` 生成目录签名旁车文件。
+- **P6 — 实例租约。** ✅ **已完成。** `capabilities.leases`、`plugin_leases`
+  （迁移 18）、配额准入、回收器、`read:leases`/`write:leases`、租约 API、
+  插件详情租约页签，以及 runner-manager 参考插件。
 
 ## 11. 已知限制
 
@@ -417,7 +420,33 @@ token 鉴权。令牌管理由 `read:own-tokens` 保护，
 - 只有在未配置签名密钥时社区目录包才允许无签名；在生产环境接收第三方包前，请先配置
   `plugins.signing_key_file`（或环境变量覆盖）。
 
-## 12. 不在范围内
+## 12. 实例租约
+
+有些插件存在的意义是"跑任务"，不是"长期提供界面"：CI 任务、扫描、转码、一次性导出。fleet 为这类需求提供唯一原语——**租约**：带 TTL、带预算、有归属的一次性实例。
+
+角色划分是刻意的：
+
+| 角色 | 运行位置 | 持有 |
+| --- | --- | --- |
+| 管理器 | 已安装的插件实例（常驻、瘦身） | 插件令牌与外部 API 令牌 |
+| Worker | 租约实例（按任务、一次性） | 只有管理器发放的一次性凭据 |
+| fleet | 控制面 | 预算、归属、TTL、审计 |
+
+Worker 以 `ephemeral: true` 创建，停机即由 Incus 删除；TTL 到期后由 fleet 回收器删除，即使管理器已经崩溃。插件令牌只带 `read:leases` / `write:leases`，从不带 `write:instances`，也从不注入 worker。
+
+### 预算与审批
+
+预算写在清单的 `capabilities.leases` 里，并在安装页原样展示：镜像白名单、并发数、总 vCPU/内存、TTL 上限与命名前缀。运维方另行设置 `plugins.leases.enabled`、`plugins.leases.network` 和全局 `max_ttl`；默认关闭。
+
+### 可见性
+
+插件详情页新增**租约**页签：进行中的 worker、预算条（例如 `2 / 4 个租约`、`4 / 16 vCPU`）以及释放按钮。运维方也可用 `GET /api/v1/leases` 查看全部租约，并在不经过插件的情况下强制回收。
+
+### 参考实现
+
+- `plugins/examples/runner-manager/`：每个排队的 Gitea 任务拉起一个 worker。管理器铸造仓库级注册令牌，创建租约，并通过一次性 claim 交给 worker。
+- `plugins/examples/scan-burst/manifest.yaml`：刻意做小的第二个消费者（没有 CI、没有 runner），用来证明契约不是 Gitea 专用。
+## 13. 不在范围内
 
 - 编译进 fleet 二进制或与 fleet 共享进程的插件。
 - 不经同源代理的跨域 UI 嵌入。

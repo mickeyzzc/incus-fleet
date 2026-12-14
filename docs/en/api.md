@@ -1112,6 +1112,49 @@ an `X-Fleet-Signature` HMAC header (plus `Authorization: Bearer …` when
 `query`, RFC3339 `from`/`to` and `limit` (1–1000, default 100).
 See [the plugin system](plugins.md) for the full behavior.
 
+## Plugin instance leases
+
+A plugin declares `capabilities.leases`; the install-issued token then carries
+`read:leases` and `write:leases`. Operators reach the same routes through their
+role scopes, and `GET /api/v1/leases` lists every plugin.
+
+| Method | Path | Scope | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/plugins/{id}/leases` | `write:leases` | create one disposable worker |
+| `GET` | `/api/v1/plugins/{id}/leases` | `read:leases` | list the plugin's leases plus `usage` |
+| `GET` | `/api/v1/plugins/{id}/leases/{lease}` | `read:leases` | one lease |
+| `DELETE` | `/api/v1/plugins/{id}/leases/{lease}` | `write:leases` | release a worker (`?force=1`) |
+| `GET` | `/api/v1/leases` | `read:leases` | every plugin's leases (operator view) |
+| `DELETE` | `/api/v1/leases/{lease}` | `write:leases` | operator override release |
+
+Request body:
+
+```json
+{
+  "image": "worker-amd64",
+  "cpu": 2,
+  "memory_mb": 2048,
+  "ttl_seconds": 1800,
+  "purpose": "gitea-job",
+  "idempotency_key": "job:42",
+  "annotations": {"job": "42", "repo": "example/project"}
+}
+```
+
+`image` is required unless `clone_from` names an allowlisted instance. `cpu`
+and `memory_mb` default to 1 and 1024. `ttl_seconds` is required and clamped to
+the lower of the manifest ceiling and `plugins.leases.max_ttl`. A repeated
+`idempotency_key` returns the original lease instead of creating a second
+worker. `annotations` accepts at most eight short labels.
+
+Response fields: `id`, `plugin_id`, `purpose`, `cluster`, `instance`, `image`,
+`cpu`, `memory_mb`, `ttl_seconds`, `state`, `detail`, `annotations`,
+`created_at`, `expires_at`, `released_at`. `state` is one of `provisioning`,
+`running`, `released`, `expired`, `failed`.
+
+Errors: `400 invalid_request`, `403 capability_not_declared|leases_disabled`,
+`404 not_found`, `409 plugin_not_installed|lease_conflict`,
+`429 lease_quota_exceeded`.
 ## Errors
 
 All errors use one envelope:

@@ -1,0 +1,26 @@
+[Unit]
+Description=Gitea Actions ephemeral runner (fleet lease worker)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=runner
+Group=runner
+Environment=HOME=/var/lib/gitea-runner
+EnvironmentFile=-/etc/fleet-plugin/worker.env
+ExecStartPre=+/usr/local/bin/worker-bootstrap
+ExecStart=/usr/local/bin/gitea-runner -c /var/lib/gitea-runner/config.yaml daemon
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=90s
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

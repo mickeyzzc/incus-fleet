@@ -501,9 +501,15 @@ The catalog merges built-in descriptors with community packages unpacked under
 - **P5 — First-party plugins & catalog.** ✅ **Done.** Built-in descriptors for
   `vm`, `vmlogs`, `hive` and `bell`; MiBeeNVR community example; catalog
   signature sidecars produced by `scripts/pack-plugin.sh`.
+- **P6 — Instance leases.** ✅ **Done.** `capabilities.leases`, `plugin_leases`
+  (migration 18), quota admission, reaper, `read:leases`/`write:leases`, lease
+  API, plugin detail leases tab, and the runner-manager reference plugin.
 
 ## 11. Known limitations
 
+- Leases are opt-in (`plugins.leases.enabled`) and need
+  `plugins.leases.network`; a plugin that requires host devices or a privileged
+  container cannot use them.
 - Task installs return `202` with a task id and do not return a one-time API
   token; the token is only shown by the legacy synchronous fallback, which is
   kept for deployments without the task installer.
@@ -527,7 +533,48 @@ The catalog merges built-in descriptors with community packages unpacked under
   configured; configure `plugins.signing_key_file` (or the environment
   override) before accepting third-party packages in production.
 
-## 12. Out of scope
+## 12. Instance leases
+
+Some plugins exist to run work, not to serve a UI forever: a CI job, a scan, a
+transcode, a one-off export. Fleet exposes one primitive for that case — a
+**lease**: a disposable instance with a TTL, a budget and an owner.
+
+The split is deliberate:
+
+| Role | Runs where | Holds |
+| --- | --- | --- |
+| Manager | the installed plugin instance (long-lived, small) | the plugin token and the external API token |
+| Worker | a leased instance (per job, ephemeral) | nothing but the one-time credential the manager hands it |
+| Fleet | control plane | budget, ownership, TTL, audit |
+
+A worker is created with `ephemeral: true`, so Incus deletes it when it stops.
+Fleet's reaper deletes it when the TTL expires, even if the manager crashed.
+The plugin token carries `read:leases` and `write:leases` — never
+`write:instances` — and it is never injected into a worker.
+
+### Budget and approval
+
+The budget lives in the manifest (`capabilities.leases`) and is shown on the
+install screen: image allowlists, concurrency, total vCPU/memory, TTL ceiling
+and name prefix. The operator also sets `plugins.leases.enabled`,
+`plugins.leases.network` and the fleet-wide `max_ttl`; leases stay off by
+default.
+
+### Visibility
+
+The plugin detail page gains a **Leases** tab with the live workers, the budget
+bar (for example `2 / 4 leases`, `4 / 16 vCPU`) and a release button. Operators
+can list every lease at `GET /api/v1/leases` and reclaim a worker without the
+plugin's involvement.
+
+### Reference implementations
+
+- `plugins/examples/runner-manager/` — one Gitea Actions worker per queued job.
+  The manager mints a repository-scoped registration token, creates a lease and
+  serves it to the worker over a one-time claim.
+- `plugins/examples/scan-burst/manifest.yaml` — a deliberately minimal second
+  consumer (no CI, no runner) that proves the contract is not Gitea-shaped.
+## 13. Out of scope
 
 - Plugins compiled into the fleet binary or sharing fleet's process.
 - Cross-origin UI embedding without a same-origin proxy.

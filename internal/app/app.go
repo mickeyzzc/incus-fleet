@@ -37,6 +37,7 @@ import (
 	"github.com/mickeyzzc/incus-fleet/internal/overlay"
 	"github.com/mickeyzzc/incus-fleet/internal/plugin"
 	"github.com/mickeyzzc/incus-fleet/internal/plugininstall"
+	"github.com/mickeyzzc/incus-fleet/internal/pluginlease"
 	"github.com/mickeyzzc/incus-fleet/internal/remotewrite"
 	"github.com/mickeyzzc/incus-fleet/internal/store"
 	"github.com/mickeyzzc/incus-fleet/internal/taskrunner"
@@ -78,6 +79,7 @@ type App struct {
 	logsQuery    *logsquery.Proxy
 	registry     *plugin.Registry
 	installer    *plugininstall.Installer
+	leases       *pluginlease.Service
 	taskRunner   *taskrunner.Runner
 	mesh         *mesh.Mesh
 	auth         *auth.Authenticator
@@ -303,6 +305,17 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger, opts ...O
 		Auth:   authenticator, Registry: registry, SigningKey: []byte(signingKey),
 		WebhookSecret: webhookSecret, Logger: logger, Users: authenticator,
 	})
+	// Instance leases stay disabled until an operator opts in: a plugin must
+	// never be able to spend cluster resources by default.
+	leaseService := pluginlease.New(st, registry, instancesService, pluginlease.Config{
+		Enabled:      cfg.Plugins.Leases.Enabled,
+		Network:      cfg.Plugins.Leases.Network,
+		StoragePool:  cfg.Plugins.Leases.StoragePool,
+		MaxTTL:       parseDuration(cfg.Plugins.Leases.MaxTTL, time.Hour),
+		ReapInterval: parseDuration(cfg.Plugins.Leases.ReapInterval, 30*time.Second),
+		Logger:       logger,
+		Events:       publishEvent,
+	})
 	applyWiring()
 
 	if cfg.Metrics.Enabled {
@@ -527,6 +540,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger, opts ...O
 		LogsQuery:      logsProxy,
 		Registry:       registry,
 		Installer:      installer,
+		Leases:         leaseService,
 		RateLimit:      true,
 		MetricsSD: httpapi.MetricsSDConfig{
 			Enabled: cfg.Metrics.HTTPSD.Enabled, Token: cfg.Metrics.HTTPSD.Token,
@@ -571,6 +585,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger, opts ...O
 		logsQuery:    logsProxy,
 		registry:     registry,
 		installer:    installer,
+		leases:       leaseService,
 		taskRunner:   taskRunner,
 		mesh:         centerMesh,
 		auth:         authenticator,
@@ -594,6 +609,13 @@ func (a *App) Run(ctx context.Context) error {
 	if a.taskRunner != nil {
 		go a.taskRunner.Run(ctx)
 		a.logger.Info("host task dispatcher running", "worker", a.taskRunner.Worker())
+	}
+
+	if a.leases != nil && a.leases.Enabled() {
+		go a.leases.RunReaper(ctx)
+		a.logger.Info("plugin lease reaper running",
+			"network", a.config.Plugins.Leases.Network,
+			"max_ttl", a.config.Plugins.Leases.MaxTTL)
 	}
 
 	// Expired sessions otherwise linger forever in the shared store; sweep

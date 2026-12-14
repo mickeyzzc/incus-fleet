@@ -87,6 +87,7 @@ describe('PluginDetailView', () => {
     vi.mocked(api.restorePluginWiring).mockResolvedValue(undefined)
     vi.mocked(api.uninstallPlugin).mockResolvedValue(undefined)
     vi.mocked(api.installPlugin).mockResolvedValue({ token: 't', plugin: plugin() })
+    vi.mocked(api.releasePluginLease).mockResolvedValue(undefined)
   })
 
   it('shows the five fixed tabs with real overview data', async () => {
@@ -153,6 +154,41 @@ describe('PluginDetailView', () => {
     await tab(wrapper, 'Events').trigger('click')
     expect(wrapper.text()).toContain('agent.connected delivered')
     expect(wrapper.text()).toContain('webhook timeout')
+  })
+
+  it('shows the leases tab only for plugins that declare the capability', async () => {
+    const { wrapper } = await render()
+    expect(wrapper.findAll('.el-tabs__item').map((item) => item.text()).some((label) => label.includes('Leases')))
+      .toBe(false)
+  })
+
+  it('lists disposable workers with budget and releases one', async () => {
+    vi.mocked(api.getPlugin).mockResolvedValue(plugin({
+      lease_usage: {
+        enabled: true, active: 1, max_concurrent: 2,
+        cpu: 2, max_cpu: 8, memory_mb: 2048, max_memory_mb: 8192,
+      },
+      leases: [{
+        id: 'lease-1', plugin_id: 'vm', purpose: 'gitea-job', cluster: 'c1',
+        instance: 'job-vm-abc12345', image: 'runner-amd64', cpu: 2, memory_mb: 2048,
+        ttl_seconds: 600, state: 'running', created_at: '2026-12-14T10:00:00Z',
+        expires_at: '2026-12-14T10:10:00Z',
+      }],
+    }))
+    const { wrapper } = await render()
+    await tab(wrapper, 'Leases').trigger('click')
+
+    const text = wrapper.text()
+    expect(text).toContain('job-vm-abc12345')
+    expect(text).toContain('1 / 2 leases')
+    expect(text).toContain('2 / 8 vCPU')
+    expect(text).toContain('2 GiB / 8 GiB')
+    expect(text).toContain('Running')
+
+    const release = wrapper.findAll('button').find((button) => button.text().includes('Release'))
+    await release!.trigger('click')
+    await flushPromises()
+    expect(api.releasePluginLease).toHaveBeenCalledWith('vm', 'lease-1')
   })
 
   it('requires the typed plugin name before uninstalling', async () => {

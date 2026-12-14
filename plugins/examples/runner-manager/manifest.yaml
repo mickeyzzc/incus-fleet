@@ -1,0 +1,104 @@
+# Gitea runner manager: one disposable worker per queued job.
+#
+# The manager instance stays small and long-lived. It holds the Gitea token and
+# the fleet plugin token; the workers it leases hold neither. Fleet enforces the
+# budget below, owns the lease records and reaps expired workers.
+schema: fleet-plugin/v1
+id: runner-manager
+name: Gitea Runner Manager
+version: 0.1.0
+publisher: mickeyzzc
+tier: community
+description: Runs Gitea Actions jobs in disposable fleet leases, one worker per queued job, scaled to zero when the queue is empty.
+homepage: https://github.com/mickeyzzc/incus-fleet
+
+artifact:
+  image:
+    source: local-tarball
+    reference: runner-manager-amd64
+    architectures: [amd64]
+  size_hints:
+    min_memory_mb: 512
+    min_disk_gb: 8
+
+install:
+  defaults:
+    cpu: 1
+    memory_mb: 512
+    root_disk_gb: 8
+    network: managed
+  data_disk:
+    required: false
+    filesystem: ext4
+  templates:
+    - name: fleet_url
+      label: Fleet URL reachable from this instance
+      type: text
+      default: "http://fleet.example.com:8080"
+    - name: fleet_token
+      label: Plugin API token (scopes read:leases, write:leases)
+      type: text
+      default: ""
+    - name: fleet_plugin_id
+      label: Plugin id used in lease API paths
+      type: text
+      default: "runner-manager"
+    - name: gitea_url
+      label: Gitea base URL
+      type: text
+      default: "http://gitea.example.com:3000"
+    - name: gitea_token
+      label: Gitea token allowed to read repo runner registration tokens
+      type: text
+      default: ""
+    - name: gitea_repo
+      label: Repository served by this manager (owner/repo)
+      type: text
+      default: "MiBeeStudio/mibeescout"
+    - name: runner_labels
+      label: Job labels this manager accepts
+      type: text
+      default: "scout-android"
+    - name: worker_image
+      label: Worker image alias (must be in capabilities.leases.images)
+      type: text
+      default: "scout-runner-amd64"
+    - name: lease_ttl_seconds
+      label: Worker TTL in seconds
+      type: text
+      default: "1800"
+    - name: claim_secret
+      label: Shared secret a worker presents at /claim
+      type: text
+      default: ""
+    - name: webhook_secret
+      label: Gitea webhook secret (HMAC-SHA256)
+      type: text
+      default: ""
+
+capabilities:
+  deploy_instance: true
+  proxy_ui:
+    path_prefix: /plugin-ui/runner-manager/
+    upstream_port: 8090
+  leases:
+    images: [scout-runner-amd64]
+    max_concurrent: 4
+    max_cpu: 16
+    max_memory_mb: 32768
+    max_ttl_seconds: 3600
+    name_prefix: job
+
+health:
+  endpoint: /healthz
+  initial_delay_seconds: 10
+  interval_seconds: 15
+  failure_threshold: 5
+
+permissions:
+  host:
+    - listen on the plugin's managed network (8090)
+    - no host devices, no privileged container
+  fleet:
+    - create and release disposable instances within 4 workers / 16 vCPU / 32 GiB
+    - read its own lease records

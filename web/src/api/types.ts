@@ -1023,6 +1023,39 @@ export interface PluginEntry {
   wiring?: PluginWiringEntry[]
   events?: PluginEventEntry[]
   health_history?: PluginHealthPoint[]
+  /** Disposable workers this plugin holds; only present when it declares leases. */
+  leases?: PluginLease[]
+  lease_usage?: PluginLeaseUsage
+}
+
+/** One short-lived instance a plugin borrowed from fleet. */
+export interface PluginLease {
+  id: string
+  plugin_id: string
+  purpose?: string
+  cluster: string
+  instance: string
+  image: string
+  cpu: number
+  memory_mb: number
+  ttl_seconds: number
+  state: 'provisioning' | 'running' | 'released' | 'expired' | 'failed'
+  detail?: string
+  annotations?: Record<string, string>
+  created_at: string
+  expires_at: string
+  released_at?: string
+}
+
+/** The share of its budget a plugin currently spends. */
+export interface PluginLeaseUsage {
+  enabled: boolean
+  active: number
+  max_concurrent?: number
+  cpu: number
+  max_cpu?: number
+  memory_mb: number
+  max_memory_mb?: number
 }
 
 export interface PluginHealthPoint {

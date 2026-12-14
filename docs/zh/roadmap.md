@@ -202,3 +202,11 @@ procfs/cgroup），以及带 token 保护的 `/metrics` 端点。
 - 三种数据库部署形态（单节点 SQLite、多节点 rqlite、多节点 PostgreSQL）对每个新功能都保持可用。
 - 所有新增后台任务的正确性不能以进程内存协调为前提（共享 DB 场景硬要求）。
 - 安全相关改动（认证、SPICE、token）发布前做专项审查与 secret 扫描。
+
+## 7. 插件实例租约 — **已交付**
+
+- 能力 `capabilities.leases`：按插件预算、安装页审批、服务端强制。
+- `plugin_leases` 表（迁移 18）、准入事务、回收器、host audit 与 `plugin.lease_*` 事件。
+- `read:leases` / `write:leases` scope、插件令牌签发，以及 `requireWrite`，让 `write:*` 在实例路由上真正生效。
+- 租约 API、插件详情**租约**页签，以及"一个 Gitea 任务一个 worker"的 runner-manager 参考插件。
+- 第二个消费者（`scan-burst`）验证契约的通用性。

@@ -29,6 +29,8 @@ export const usePluginsStore = defineStore('plugins', () => {
   const error = ref('')
   /** Descriptor-specific failure, kept separate from the list error. */
   const detailError = ref('')
+  /** Lease-action failure, shown next to the leases tab. */
+  const leaseError = ref('')
   const task = ref<PluginInstallTask | null>(null)
 
   const installed = computed(() => items.value)
@@ -353,6 +355,19 @@ export const usePluginsStore = defineStore('plugins', () => {
     return `/plugin-ui/${entry.id}/`
   }
 
+  /** Releases one disposable worker and refreshes the descriptor. */
+  async function releaseLease(pluginId: string, leaseId: string): Promise<boolean> {
+    leaseError.value = ''
+    try {
+      await api.releasePluginLease(pluginId, leaseId)
+      await fetchDetail(pluginId)
+      return true
+    } catch (err) {
+      leaseError.value = errorMessage(err)
+      return false
+    }
+  }
+
   function reset(): void {
     items.value = []
     catalog.value = []
@@ -360,14 +375,15 @@ export const usePluginsStore = defineStore('plugins', () => {
     loaded.value = false
     error.value = ''
     detailError.value = ''
+    leaseError.value = ''
     task.value = null
   }
 
   return {
-    items, catalog, enabled, loading, loaded, error, detailError, task,
+    items, catalog, enabled, loading, loaded, error, detailError, leaseError, task,
     installed, count, hasPlugins, attentionCount, navigation,
     fetch, fetchDetail, byId, uiURL, install, startInstall, refreshTask,
     cancelTask, retryInstall, dismissTask,
-    toggle, uninstall, saveConfig, restoreWiring, reset,
+    toggle, uninstall, saveConfig, restoreWiring, releaseLease, reset,
   }
 })

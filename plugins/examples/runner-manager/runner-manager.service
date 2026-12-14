@@ -1,0 +1,26 @@
+[Unit]
+Description=Gitea runner manager (incus-fleet plugin)
+Documentation=https://github.com/mickeyzzc/incus-fleet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=runner-manager
+Group=runner-manager
+Environment=RUNNER_MANAGER_ADDR=0.0.0.0:8090
+ExecStart=/bin/sh -c 'set -a; . /etc/fleet-plugin/config.env; exec /usr/local/bin/runner-manager'
+Restart=always
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/var/lib/runner-manager
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -876,6 +876,38 @@ item 报告错误则为 `207 Multi-Status`。
 接受 `query`、RFC3339 格式的 `from`/`to` 与 `limit`（1–1000，默认 100）。
 完整行为见[插件系统](plugins.md)。
 
+## 插件实例租约
+
+插件声明 `capabilities.leases` 后，安装时签发的令牌会带上 `read:leases` 与 `write:leases`。运维方通过角色 scope 访问同一组接口，`GET /api/v1/leases` 可列出所有插件。
+
+| 方法 | 路径 | Scope | 用途 |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/plugins/{id}/leases` | `write:leases` | 申请一个一次性 worker |
+| `GET` | `/api/v1/plugins/{id}/leases` | `read:leases` | 列出该插件的租约与 `usage` |
+| `GET` | `/api/v1/plugins/{id}/leases/{lease}` | `read:leases` | 查询单个租约 |
+| `DELETE` | `/api/v1/plugins/{id}/leases/{lease}` | `write:leases` | 释放 worker（`?force=1`） |
+| `GET` | `/api/v1/leases` | `read:leases` | 运维视角：全部租约 |
+| `DELETE` | `/api/v1/leases/{lease}` | `write:leases` | 运维强制释放 |
+
+请求体：
+
+```json
+{
+  "image": "worker-amd64",
+  "cpu": 2,
+  "memory_mb": 2048,
+  "ttl_seconds": 1800,
+  "purpose": "gitea-job",
+  "idempotency_key": "job:42",
+  "annotations": {"job": "42", "repo": "example/project"}
+}
+```
+
+`image` 必填，除非用 `clone_from` 指定白名单内的实例。`cpu` 与 `memory_mb` 默认 1 和 1024。`ttl_seconds` 必填，并被裁剪到清单上限与 `plugins.leases.max_ttl` 中较小者。重复的 `idempotency_key` 返回原租约，不会创建第二个 worker。`annotations` 最多 8 个短标签。
+
+响应字段：`id`、`plugin_id`、`purpose`、`cluster`、`instance`、`image`、`cpu`、`memory_mb`、`ttl_seconds`、`state`、`detail`、`annotations`、`created_at`、`expires_at`、`released_at`。`state` 取值：`provisioning`、`running`、`released`、`expired`、`failed`。
+
+错误码：`400 invalid_request`、`403 capability_not_declared|leases_disabled`、`404 not_found`、`409 plugin_not_installed|lease_conflict`、`429 lease_quota_exceeded`。
 ## 错误
 
 所有错误使用同一个信封结构：

@@ -289,3 +289,15 @@ Still open:
   requirement for all new background work.
 - Security changes (auth, SPICE, tokens) get a dedicated review and a secret
   scan before release.
+
+## 7. Plugin instance leases — **DELIVERED**
+
+- Capability `capabilities.leases` with a per-plugin budget, approval on the
+  install screen and server-side enforcement.
+- `plugin_leases` table (migration 18), admission transaction, reaper, host
+  audit and `plugin.lease_*` events.
+- `read:leases` / `write:leases` scopes, plugin token issuance, and
+  `requireWrite` so `write:*` scopes finally work on instance routes.
+- Lease API, the plugin detail **Leases** tab, and a runner-manager reference
+  plugin that runs one Gitea job per disposable worker.
+- A second consumer (`scan-burst`) validates that the contract is generic.

@@ -23,6 +23,8 @@ import type {
   PluginInstallTaskListResponse,
   PluginInstallTaskResumeResponse,
   PluginInstallTaskSubmitResponse,
+  PluginLease,
+  PluginLeaseUsage,
   PluginListResponse,
   TelemetrySeries,
   TokenScopesResponse,
@@ -1380,6 +1382,30 @@ export class ApiClient {
   /** Loads one plugin descriptor. */
   async getPlugin(id: string): Promise<PluginEntry> {
     return this.request<PluginEntry>('GET', `/api/v1/plugins/${encodeURIComponent(id)}`)
+  }
+
+  /** Lists a plugin's disposable workers and the budget it consumes. */
+  async listPluginLeases(
+    id: string,
+    includeReleased = true,
+  ): Promise<{ leases: PluginLease[] | null; usage: PluginLeaseUsage }> {
+    return this.request<{ leases: PluginLease[] | null; usage: PluginLeaseUsage }>(
+      'GET',
+      `/api/v1/plugins/${encodeURIComponent(id)}/leases?include_released=${includeReleased ? '1' : '0'}`,
+    )
+  }
+
+  /** Stops and deletes one lease's worker. */
+  async releasePluginLease(id: string, leaseId: string): Promise<void> {
+    await this.request<void>(
+      'DELETE',
+      `/api/v1/plugins/${encodeURIComponent(id)}/leases/${encodeURIComponent(leaseId)}`,
+    )
+  }
+
+  /** Operator override: releases a lease without naming its plugin. */
+  async releaseLease(leaseId: string): Promise<void> {
+    await this.request<void>('DELETE', `/api/v1/leases/${encodeURIComponent(leaseId)}`)
   }
 
   /** Lists first-party plugins that can be connected with one click. */

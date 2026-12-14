@@ -301,3 +301,12 @@ Gitea workflow uses an 89% floor for this environment; the GitHub CI stays at
 5. Run `install-native-arm64.sh` on the arm64 host.
 6. Dispatch `runner-smoke` and confirm each job lands on the expected
    architecture.
+
+## Ephemeral variant: runner manager
+
+The long-lived runner above is the right shape for a trusted internal queue. For
+untrusted work, or to scale to zero, install the runner-manager plugin instead:
+it keeps one manager instance and leases one worker per queued job. The worker
+registers with `--ephemeral`, runs exactly one job and exits; fleet deletes it.
+See [the plugin README](../plugins/examples/runner-manager/README.md) and
+[instance leases](plugins.md#12-instance-leases).
