@@ -178,7 +178,7 @@ func TestRunEveryExportsOnInterval(t *testing.T) {
 	}
 }
 
-func TestRunRefusesIncompleteConfiguration(t *testing.T) {
+func TestRunRefusesIncompleteConfiguration(_ *testing.T) {
 	Run(context.Background(), nil, []string{"runner"}, telemetry.New(10), slog.Default())
 	Run(context.Background(), &fakeLeaseMetrics{}, []string{"runner"}, nil, slog.Default())
 }
