@@ -40,6 +40,10 @@ type OpsResult struct {
 type CloneRequest struct {
 	Target string `json:"target"`
 	Start  *bool  `json:"start,omitempty"`
+	// Ephemeral marks the clone disposable: Incus deletes it on shutdown.
+	// Template clones used by plugin leases set this so a leaked copy cannot
+	// outlive its lease.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 // RunOps performs a guest-side maintenance action inside an instance.
@@ -242,6 +246,7 @@ func (s *Service) CloneInstance(ctx context.Context, clusterName, name string, r
 		Type: api.InstanceType(instance.Type),
 		InstancePut: api.InstancePut{
 			Description: instance.Description,
+			Ephemeral:   req.Ephemeral,
 			Profiles:    append([]string{}, instance.Profiles...),
 			Config:      config,
 			Devices:     copyDevices(instance.Devices),

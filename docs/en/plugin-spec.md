@@ -63,6 +63,45 @@ my-plugin/
 
 Supplying `upstream` at install time skips deployment and connects an existing service.
 
+## Leases capability
+
+A plugin that needs to run work in a guest asks fleet for a **lease** instead of
+holding an Incus credential. The manifest declares a budget; fleet enforces it.
+
+```yaml
+capabilities:
+  leases:
+    images: [worker-amd64]          # required: image aliases the plugin may run
+    clone_from: [worker-template]   # optional: instances it may clone
+    max_concurrent: 4               # 1-32
+    max_cpu: 16                     # optional total vCPU
+    max_memory_mb: 32768            # optional total memory
+    max_ttl_seconds: 3600           # 60-86400, ceiling per lease
+    name_prefix: job                # optional lowercase label fragment
+```
+
+A plugin **MUST** obtain compute through this capability and **MUST NOT** embed
+an Incus credential. Fleet **MUST** enforce all of the following:
+
+1. Every lease carries a TTL; the reaper deletes the instance even when the
+   plugin is stopped or its token is revoked.
+2. Fleet generates the instance name (`<prefix>-<plugin>-<id>`); the caller
+   cannot choose one.
+3. No credential is injected into a lease. The plugin token stays in the plugin
+   container; the worker receives nothing from fleet.
+4. `images` and `clone_from` are allowlists. The image alias is resolved to a
+   fingerprint at admission, like an install.
+5. A lease attaches only to `plugins.leases.network` (a managed bridge). Host
+   devices, privileged mode, nesting, overlay joins and `raw.*` config are
+   rejected.
+6. Quota is checked in the same transaction as the insert; exceeding it returns
+   `429 lease_quota_exceeded`, never a 500.
+7. Each transition is audited (`plugin.lease.create|release|expire`) and
+   published as `plugin.lease_created|released|expired`.
+8. A request may lower the declared ceilings; it may never raise them. TTL is
+   clamped to the fleet ceiling and the granted value is returned.
+
+Endpoints and error codes are in [api.md](api.md#plugin-instance-leases).
 ## Install script
 
 Runs as `root` via `sh -s` with a 10 minute timeout. Make the service survive a

@@ -10,6 +10,7 @@ import (
 
 	"github.com/mickeyzzc/incus-fleet/internal/auth"
 	"github.com/mickeyzzc/incus-fleet/internal/config"
+	"github.com/mickeyzzc/incus-fleet/internal/pluginlease"
 )
 
 // pluginView is the descriptor the plugin manager UI and router consume.
@@ -32,6 +33,9 @@ type pluginView struct {
 	Wiring        []pluginWiringView `json:"wiring,omitempty"`
 	Events        []pluginEventView  `json:"events,omitempty"`
 	HealthHistory []pluginHealthView `json:"health_history,omitempty"`
+	// Leases and LeaseUsage drive the detail view's leases tab.
+	Leases     []leaseView        `json:"leases,omitempty"`
+	LeaseUsage *pluginlease.Usage `json:"lease_usage,omitempty"`
 }
 
 type pluginWiringView struct {
@@ -79,6 +83,16 @@ func (a *API) registerPluginRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/plugin-installs/{id}/cancel", a.requireScope(auth.ScopeManagePlugins, http.HandlerFunc(a.cancelPluginInstallTask)))
 	mux.Handle("POST /api/v1/plugin-installs/{id}/resume", a.requireScope(auth.ScopeManagePlugins, http.HandlerFunc(a.resumePluginInstallTask)))
 	mux.Handle("DELETE /api/v1/plugins/{id}", a.requireScope(auth.ScopeManagePlugins, http.HandlerFunc(a.uninstallPlugin)))
+
+	// Instance leases. A plugin token carries read:leases / write:leases only
+	// when its manifest declares the capability; operators use the same routes
+	// through their role scopes.
+	mux.Handle("POST /api/v1/plugins/{id}/leases", a.requireScope(auth.ScopeWriteLeases, http.HandlerFunc(a.createPluginLease)))
+	mux.Handle("GET /api/v1/plugins/{id}/leases", a.requireScope(auth.ScopeReadLeases, http.HandlerFunc(a.listPluginLeases)))
+	mux.Handle("GET /api/v1/plugins/{id}/leases/{lease}", a.requireScope(auth.ScopeReadLeases, http.HandlerFunc(a.getPluginLease)))
+	mux.Handle("DELETE /api/v1/plugins/{id}/leases/{lease}", a.requireScope(auth.ScopeWriteLeases, http.HandlerFunc(a.releasePluginLease)))
+	mux.Handle("GET /api/v1/leases", a.requireScope(auth.ScopeReadLeases, http.HandlerFunc(a.listLeases)))
+	mux.Handle("DELETE /api/v1/leases/{lease}", a.requireScope(auth.ScopeWriteLeases, http.HandlerFunc(a.releaseLease)))
 
 	// Proxy mount. Plugin UIs live under their own prefix, never under
 	// /plugins/ — that path belongs to the manager page itself, and sharing it
@@ -167,6 +181,23 @@ func (a *API) decoratePluginView(r *http.Request, view *pluginView) error {
 		view.HealthHistory = append(view.HealthHistory, pluginHealthView{
 			At: sample.At.Format(time.RFC3339), Status: sample.Status, Detail: sample.Detail,
 		})
+	}
+	if a.leases != nil && a.leases.Enabled() {
+		leases, err := a.leases.List(ctx, view.ID, true)
+		if err != nil {
+			return err
+		}
+		if len(leases) > 20 {
+			leases = leases[:20]
+		}
+		for _, lease := range leases {
+			view.Leases = append(view.Leases, toLeaseView(lease))
+		}
+		usage, err := a.leases.Usage(ctx, view.ID)
+		if err != nil {
+			return err
+		}
+		view.LeaseUsage = &usage
 	}
 	// OCI service plugins expose their effective storage limits so the
 	// configuration tab can show and edit them.

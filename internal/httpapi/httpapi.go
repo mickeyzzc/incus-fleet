@@ -25,6 +25,7 @@ import (
 	"github.com/mickeyzzc/incus-fleet/internal/nodejoin"
 	"github.com/mickeyzzc/incus-fleet/internal/plugin"
 	"github.com/mickeyzzc/incus-fleet/internal/plugininstall"
+	"github.com/mickeyzzc/incus-fleet/internal/pluginlease"
 	"github.com/mickeyzzc/incus-fleet/internal/store"
 	"github.com/mickeyzzc/incus-fleet/internal/telemetry"
 )
@@ -56,6 +57,7 @@ type Deps struct {
 	LogsQuery      *logsquery.Proxy
 	Registry       *plugin.Registry
 	Installer      *plugininstall.Installer
+	Leases         *pluginlease.Service
 	CertIssuer     CertificateIssuer
 	Auth           *auth.Authenticator
 	Plugins        config.PluginsConfig
@@ -100,6 +102,7 @@ type API struct {
 	logsQuery      *logsquery.Proxy
 	registry       *plugin.Registry
 	installer      *plugininstall.Installer
+	leases         *pluginlease.Service
 	certIssuer     CertificateIssuer
 	auth           *auth.Authenticator
 	pluginsConfig  config.PluginsConfig
@@ -140,6 +143,7 @@ func New(deps Deps) *API {
 		logsQuery:      deps.LogsQuery,
 		registry:       deps.Registry,
 		installer:      deps.Installer,
+		leases:         deps.Leases,
 		certIssuer:     deps.CertIssuer,
 		auth:           deps.Auth,
 		pluginsConfig:  deps.Plugins,
@@ -210,11 +214,11 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/v1/clusters/{cluster}/reconnect", a.requireWriter(http.HandlerFunc(a.reconnectCluster)))
 	mux.Handle("GET /api/v1/clusters/{cluster}/instances", a.requireAuth(http.HandlerFunc(a.listClusterInstances)))
 	mux.Handle("GET /api/v1/clusters/{cluster}/instances/{instance}", a.requireAuth(http.HandlerFunc(a.getInstance)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances", a.requireWriter(http.HandlerFunc(a.createInstance)))
-	mux.Handle("PATCH /api/v1/clusters/{cluster}/instances/{instance}", a.requireWriter(http.HandlerFunc(a.updateInstance)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/state", a.requireWriter(http.HandlerFunc(a.instanceAction)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.createInstance)))
+	mux.Handle("PATCH /api/v1/clusters/{cluster}/instances/{instance}", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.updateInstance)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/state", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.instanceAction)))
 	mux.Handle("GET /api/v1/clusters/{cluster}/instances/{instance}/metrics", a.requireAuth(http.HandlerFunc(a.instanceMetrics)))
-	mux.Handle("DELETE /api/v1/clusters/{cluster}/instances/{instance}", a.requireWriter(http.HandlerFunc(a.deleteInstance)))
+	mux.Handle("DELETE /api/v1/clusters/{cluster}/instances/{instance}", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.deleteInstance)))
 	mux.Handle("GET /api/v1/clusters/{cluster}/images", a.requireAuth(http.HandlerFunc(a.listImages)))
 	mux.Handle("POST /api/v1/clusters/{cluster}/images/import", a.requireWriter(http.HandlerFunc(a.importImage)))
 	mux.Handle("POST /api/v1/clusters/{cluster}/images/{fingerprint}/copy", a.requireWriter(http.HandlerFunc(a.copyImage)))
@@ -256,24 +260,24 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/v1/sd/agents", a.requireSDToken(http.HandlerFunc(a.sdAgents)))
 	mux.Handle("GET /api/v1/agents/{id}/metrics/prometheus", a.requireSDToken(http.HandlerFunc(a.agentPrometheus)))
 	mux.Handle("GET /api/v1/clusters/{cluster}/instances/{instance}/snapshots", a.requireAuth(http.HandlerFunc(a.listSnapshots)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/snapshots", a.requireWriter(http.HandlerFunc(a.createSnapshot)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/snapshots/{snapshot}/restore", a.requireWriter(http.HandlerFunc(a.restoreSnapshot)))
-	mux.Handle("DELETE /api/v1/clusters/{cluster}/instances/{instance}/snapshots/{snapshot}", a.requireWriter(http.HandlerFunc(a.deleteSnapshot)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/devices", a.requireWriter(http.HandlerFunc(a.attachDevice)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/snapshots", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.createSnapshot)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/snapshots/{snapshot}/restore", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.restoreSnapshot)))
+	mux.Handle("DELETE /api/v1/clusters/{cluster}/instances/{instance}/snapshots/{snapshot}", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.deleteSnapshot)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/devices", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.attachDevice)))
 	mux.Handle("PATCH /api/v1/clusters/{cluster}/instances/{instance}/devices/{device}", a.requireWriter(http.HandlerFunc(a.updateDevice)))
-	mux.Handle("DELETE /api/v1/clusters/{cluster}/instances/{instance}/devices/{device}", a.requireWriter(http.HandlerFunc(a.detachDevice)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/rename", a.requireWriter(http.HandlerFunc(a.renameInstance)))
+	mux.Handle("DELETE /api/v1/clusters/{cluster}/instances/{instance}/devices/{device}", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.detachDevice)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/rename", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.renameInstance)))
 	mux.Handle("GET /api/v1/clusters/{cluster}/instances/{instance}/console", a.requireAuth(http.HandlerFunc(a.instanceTerminal)))
 	mux.Handle("GET /api/v1/clusters/{cluster}/instances/{instance}/vga", a.requireAuth(http.HandlerFunc(a.instanceVga)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/desktop/prepare", a.requireWriter(http.HandlerFunc(a.desktopPrepare)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/desktop/prepare", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.desktopPrepare)))
 	mux.Handle("GET /api/v1/clusters/{cluster}/instances/{instance}/desktop/screenshot", a.requireAuth(http.HandlerFunc(a.desktopScreenshot)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/desktop/input", a.requireWriter(http.HandlerFunc(a.desktopInput)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/desktop/input", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.desktopInput)))
 	mux.Handle("GET /api/v1/clusters/{cluster}/instances/{instance}/spice", a.requireAuth(http.HandlerFunc(a.instanceSPICE)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/spice/prepare", a.requireWriter(http.HandlerFunc(a.prepareSPICE)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/spice/prepare", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.prepareSPICE)))
 	mux.Handle("GET /api/v1/clusters/{cluster}/instances/{instance}/exec", a.requireAuth(http.HandlerFunc(a.instanceExec)))
 	mux.Handle("GET /api/v1/clusters/{cluster}/instances/{instance}/files", a.requireAuth(http.HandlerFunc(a.instanceFiles)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/files", a.requireWriter(http.HandlerFunc(a.uploadInstanceFile)))
-	mux.Handle("DELETE /api/v1/clusters/{cluster}/instances/{instance}/files", a.requireWriter(http.HandlerFunc(a.deleteInstanceFile)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/files", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.uploadInstanceFile)))
+	mux.Handle("DELETE /api/v1/clusters/{cluster}/instances/{instance}/files", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.deleteInstanceFile)))
 	mux.Handle("GET /api/v1/keys", a.requireAuth(http.HandlerFunc(a.listKeys)))
 	mux.Handle("POST /api/v1/keys", a.requireWriter(http.HandlerFunc(a.createKey)))
 	mux.Handle("PATCH /api/v1/keys/{id}", a.requireWriter(http.HandlerFunc(a.updateKey)))
@@ -296,11 +300,11 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/v1/clusters/{cluster}/iso/{pool}/{name}/launch", a.requireWriter(http.HandlerFunc(a.launchFromISO)))
 	mux.Handle("POST /api/v1/clusters/{cluster}/iso/{pool}/{name}/launch-unattended", a.requireWriter(http.HandlerFunc(a.launchUnattended)))
 	mux.Handle("POST /api/v1/clusters/{cluster}/iso/{pool}/{name}/launch-unattended/preview", a.requireWriter(http.HandlerFunc(a.previewUnattendedAnswer)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/ops", a.requireWriter(http.HandlerFunc(a.runInstanceOps)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/agent/install", a.requireWriter(http.HandlerFunc(a.installGuestAgent)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/rebuild", a.requireWriter(http.HandlerFunc(a.rebuildInstance)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/ops", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.runInstanceOps)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/agent/install", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.installGuestAgent)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/rebuild", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.rebuildInstance)))
 	mux.Handle("POST /api/v1/clusters/{cluster}/images/{fingerprint}/refresh", a.requireWriter(http.HandlerFunc(a.refreshImage)))
-	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/clone", a.requireWriter(http.HandlerFunc(a.cloneInstance)))
+	mux.Handle("POST /api/v1/clusters/{cluster}/instances/{instance}/clone", a.requireWrite(auth.ScopeWriteInstances)(http.HandlerFunc(a.cloneInstance)))
 	mux.Handle("POST /api/v1/clusters/{cluster}/storage-pools", a.requireWriter(http.HandlerFunc(a.createStoragePool)))
 	mux.Handle("PATCH /api/v1/clusters/{cluster}/storage-pools/{pool}", a.requireWriter(http.HandlerFunc(a.updateStoragePool)))
 	mux.Handle("DELETE /api/v1/clusters/{cluster}/storage-pools/{pool}", a.requireWriter(http.HandlerFunc(a.deleteStoragePool)))

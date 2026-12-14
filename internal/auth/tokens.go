@@ -47,6 +47,10 @@ const (
 	ScopeWriteAssets     Scope = "write:assets"
 	ScopeReadMigrations  Scope = "read:migrations"
 	ScopeWriteMigrations Scope = "write:migrations"
+	// Leases are short-lived instances a plugin borrows from fleet. They are a
+	// separate resource so a plugin token never needs write:instances.
+	ScopeReadLeases  Scope = "read:leases"
+	ScopeWriteLeases Scope = "write:leases"
 )
 
 // allScopes is the canonical scope list in a stable order.
@@ -60,6 +64,7 @@ var allScopes = []Scope{
 	ScopeReadOwnTokens,
 	ScopeReadAssets, ScopeWriteAssets,
 	ScopeReadMigrations, ScopeWriteMigrations,
+	ScopeReadLeases, ScopeWriteLeases,
 }
 
 // AllScopes returns every valid scope.

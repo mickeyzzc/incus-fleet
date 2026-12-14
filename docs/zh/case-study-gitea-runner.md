@@ -276,3 +276,9 @@ host-mode 容器的 Go 覆盖率是 **89.5%**，比 GitHub CI 的 90% 门槛低 
 6. 在 demo 仓运行 `runner-smoke`，确认两个 job 都落在预期架构上。
 
 > 所有示例地址均为文档值；实际部署时替换为你的 Gitea 与网络地址。
+
+## 变体：一次性 runner（runner manager）
+
+上面的常驻 runner 适合可信的内部队列。若任务不可信，或希望空闲时缩到零，可改装 runner-manager 插件：它只保留一个管理器实例，每个排队任务租一个 worker。Worker 以 `--ephemeral` 注册，只跑一个任务就退出，由 fleet 删除。参见
+[插件 README](../plugins/examples/runner-manager/README.md) 与
+[实例租约](plugins.md#12-实例租约)。

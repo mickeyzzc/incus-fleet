@@ -1,0 +1,55 @@
+# Second consumer of the leases capability, deliberately small.
+#
+# It exists to prove the contract is generic: no runner, no Gitea, just a batch
+# scanner that borrows a short-lived instance and returns it when done. If a
+# future scenario cannot be expressed with the same fields (image, size, ttl,
+# purpose, annotations), the contract is not generic enough.
+schema: fleet-plugin/v1
+id: scan-burst
+name: Batch Scanner
+version: 0.1.0
+publisher: mickeyzzc
+tier: community
+description: Runs a bounded network scan in a disposable instance and returns the worker when the scan finishes.
+homepage: https://github.com/mickeyzzc/incus-fleet
+
+artifact:
+  image:
+    source: local-tarball
+    reference: scan-burst-amd64
+    architectures: [amd64]
+  size_hints:
+    min_memory_mb: 256
+    min_disk_gb: 4
+
+install:
+  defaults:
+    cpu: 1
+    memory_mb: 512
+    root_disk_gb: 8
+    network: managed
+  data_disk:
+    required: false
+    filesystem: ext4
+  templates:
+    - name: subnet
+      label: CIDR to scan
+      type: text
+      default: "192.0.2.0/24"
+
+capabilities:
+  deploy_instance: true
+  leases:
+    images: [scanner-amd64]
+    max_concurrent: 2
+    max_cpu: 4
+    max_memory_mb: 4096
+    max_ttl_seconds: 900
+    name_prefix: scan
+
+health:
+  endpoint: /healthz
+
+permissions:
+  fleet:
+    - borrow up to 2 disposable instances for at most 15 minutes

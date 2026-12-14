@@ -85,6 +85,22 @@ which rule matched; fix them rather than adding exceptions. If a value is a
 deliberate fixture, switch it to a documentation range or an `.example`
 hostname — that is what keeps the allowlist small and auditable.
 
+## Plugin-issued compute
+
+Leases let a plugin create instances. The controls that keep that safe, and the
+residual risks:
+
+| Threat | Control | Residual |
+| --- | --- | --- |
+| Credential leak into a worker | fleet never injects secrets; the manager hands a single-use token over a claim endpoint | anyone who can read the worker image can claim first; keep the image private and rotate the claim secret |
+| Quota exhaustion | admission checks concurrency and totals in one transaction; 429 on overflow | a plugin at its cap can still queue jobs until workers are released |
+| Image substitution | alias allowlist plus fingerprint pinning at admission | an operator who repoints the alias must update `pinned_images` |
+| Orphaned workers | `ephemeral: true` plus a fleet-owned reaper independent of the plugin | a cluster outage delays reaping, it does not lose the record |
+| Unapproved privilege | no host devices, no privileged mode, no nesting, managed network only | a plugin that needs those must stay out of the lease model |
+| Audit gaps | every transition writes host audit and a `plugin.lease_*` event | a plugin can create many short leases; watch the event rate |
+
+Never give a plugin `write:instances` to work around a missing lease feature;
+extend the contract instead.
 ## If something does leak
 
 1. Rotate the credential first. Assume any pushed secret is compromised;

@@ -181,6 +181,17 @@ var schemaMigrations = []schemaMigration{
 			{table: "installed_plugins", column: "external_url", definition: `TEXT NOT NULL DEFAULT ''`},
 		},
 	},
+	{
+		// Plugin instance leases. Fleet owns the record so quota, expiry and
+		// cleanup survive a plugin restart, and an operator can always see
+		// which disposable instances exist.
+		version: 18,
+		statements: []string{
+			pluginLeaseSchema,
+			pluginLeaseIdempotencySchema,
+			pluginLeaseStateSchema,
+		},
+	},
 }
 
 const pluginConfigSchema = `
@@ -210,8 +221,34 @@ CREATE TABLE IF NOT EXISTS plugin_health (
 	detail TEXT NOT NULL DEFAULT ''
 )`
 
-const pluginWiringSchema = `
-CREATE TABLE IF NOT EXISTS plugin_wiring (
+const pluginLeaseSchema = `CREATE TABLE IF NOT EXISTS plugin_leases (
+	id TEXT PRIMARY KEY,
+	plugin_id TEXT NOT NULL,
+	purpose TEXT NOT NULL DEFAULT '',
+	idempotency_key TEXT NOT NULL DEFAULT '',
+	cluster TEXT NOT NULL DEFAULT '',
+	instance TEXT NOT NULL DEFAULT '',
+	image TEXT NOT NULL DEFAULT '',
+	cpu INTEGER NOT NULL DEFAULT 0,
+	memory_mb INTEGER NOT NULL DEFAULT 0,
+	ttl_seconds INTEGER NOT NULL DEFAULT 0,
+	state TEXT NOT NULL DEFAULT '',
+	detail TEXT NOT NULL DEFAULT '',
+	annotations TEXT NOT NULL DEFAULT '',
+	created_at BIGINT NOT NULL,
+	expires_at BIGINT NOT NULL,
+	released_at BIGINT NOT NULL DEFAULT 0
+)`
+
+// The partial unique index lets a plugin retry a create without minting a
+// second worker, while leases that carry no key never collide.
+const pluginLeaseIdempotencySchema = `CREATE UNIQUE INDEX IF NOT EXISTS idx_plugin_leases_idempotency
+	ON plugin_leases(plugin_id, idempotency_key) WHERE idempotency_key <> ''`
+
+const pluginLeaseStateSchema = `CREATE INDEX IF NOT EXISTS idx_plugin_leases_state
+	ON plugin_leases(state, expires_at)`
+
+const pluginWiringSchema = `CREATE TABLE IF NOT EXISTS plugin_wiring (
 	plugin_id TEXT NOT NULL,
 	key TEXT NOT NULL,
 	value TEXT NOT NULL DEFAULT '',

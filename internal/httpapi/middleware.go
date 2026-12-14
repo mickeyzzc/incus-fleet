@@ -38,6 +38,40 @@ func (a *API) requireWriter(next http.Handler) http.Handler {
 	}))
 }
 
+// requireWrite authorises a mutating route for a role-based session or for an
+// API token holding the matching write scope. Tokens used to be rejected by
+// requireWriter, which made every write:* scope unusable on the routes that
+// actually need it.
+func (a *API) requireWrite(scope auth.Scope) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+				principal, err := a.auth.AuthenticateAPIToken(r.Context(), strings.TrimSpace(bearer))
+				if err == nil {
+					if !principal.HasScope(scope) {
+						writeError(w, http.StatusForbidden, "forbidden", "token lacks scope "+string(scope))
+						return
+					}
+					next.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), principal)))
+
+					return
+				}
+			}
+
+			session, ok := a.authenticate(r)
+			if !ok {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+				return
+			}
+			if !session.Role.CanWrite() {
+				writeError(w, http.StatusForbidden, "forbidden", "this account is read-only")
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(withSession(r.Context(), session)))
+		})
+	}
+}
+
 // requireAdmin restricts an endpoint to administrators.
 func (a *API) requireAdmin(next http.Handler) http.Handler {
 	return a.requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

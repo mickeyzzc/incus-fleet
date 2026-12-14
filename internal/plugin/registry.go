@@ -25,6 +25,11 @@ const (
 	// EventWiringChanged is published when an operator changes an approved
 	// wiring value through the management API.
 	EventWiringChanged = "plugin.wiring_changed"
+	// Lease lifecycle events. A plugin that asks fleet for disposable
+	// instances can watch its own workers without polling the lease API.
+	EventLeaseCreated  = "plugin.lease_created"
+	EventLeaseReleased = "plugin.lease_released"
+	EventLeaseExpired  = "plugin.lease_expired"
 	// EventStorageThreshold is published when a storage pool crosses the
 	// warning or critical usage threshold, and again when it recovers.
 	EventStorageThreshold = "storage.threshold"

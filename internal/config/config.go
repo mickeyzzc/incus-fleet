@@ -61,9 +61,12 @@ type InstancesConfig struct {
 
 // Plugin defaults applied by applyDefaults.
 const (
-	defaultPluginDir            = "data/plugins"
-	defaultPluginHealthInterval = "15s"
-	defaultPluginEventsPath     = "/api/v1/plugins/events"
+	defaultPluginDir              = "data/plugins"
+	defaultPluginHealthInterval   = "15s"
+	defaultPluginEventsPath       = "/api/v1/plugins/events"
+	defaultPluginLeaseMaxTTL      = "1h"
+	defaultPluginLeaseReapEvery   = "30s"
+	defaultPluginLeaseStoragePool = "default"
 )
 
 // PluginsConfig registers plugins that fleet surfaces in its UI and proxies to.
@@ -91,6 +94,21 @@ type PluginsConfig struct {
 	PinnedImages map[string]string `yaml:"pinned_images"`
 	// Events is the opt-in inbound webhook endpoint for plugin-originated events.
 	Events PluginEventsConfig `yaml:"events"`
+	// Leases gates the instance-lease capability. A plugin declares its budget
+	// in the manifest; this block decides whether leases work at all and which
+	// network new workers join.
+	Leases PluginLeasesConfig `yaml:"leases"`
+}
+
+// PluginLeasesConfig controls the disposable instance leases a plugin may
+// request. Network is the managed bridge workers attach to; it is deliberately
+// a fleet-side setting so a plugin manifest cannot point a worker at the LAN.
+type PluginLeasesConfig struct {
+	Enabled      bool   `yaml:"enabled"`
+	Network      string `yaml:"network"`
+	StoragePool  string `yaml:"storage_pool"`
+	MaxTTL       string `yaml:"max_ttl"`
+	ReapInterval string `yaml:"reap_interval"`
 }
 
 // PluginEventsConfig configures plugin-to-fleet webhook delivery.
@@ -468,6 +486,15 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("INCUS_FLEET_PLUGINS_EVENTS_WEBHOOK_SECRET_FILE"); v != "" {
 		c.Plugins.Events.WebhookSecretFile = v
 	}
+	if v := os.Getenv("INCUS_FLEET_PLUGINS_LEASES_ENABLED"); v != "" {
+		c.Plugins.Leases.Enabled = v == "1" || strings.EqualFold(v, "true")
+	}
+	if v := os.Getenv("INCUS_FLEET_PLUGINS_LEASES_NETWORK"); v != "" {
+		c.Plugins.Leases.Network = v
+	}
+	if v := os.Getenv("INCUS_FLEET_PLUGINS_LEASES_MAX_TTL"); v != "" {
+		c.Plugins.Leases.MaxTTL = v
+	}
 	if v := os.Getenv("INCUS_FLEET_METRICS_QUERY_URL"); v != "" {
 		c.Metrics.Query.URL = v
 	}
@@ -569,6 +596,15 @@ func (c *Config) applyDefaults() {
 	}
 	if strings.TrimSpace(c.Plugins.Events.Path) == "" {
 		c.Plugins.Events.Path = defaultPluginEventsPath
+	}
+	if strings.TrimSpace(c.Plugins.Leases.MaxTTL) == "" {
+		c.Plugins.Leases.MaxTTL = defaultPluginLeaseMaxTTL
+	}
+	if strings.TrimSpace(c.Plugins.Leases.ReapInterval) == "" {
+		c.Plugins.Leases.ReapInterval = defaultPluginLeaseReapEvery
+	}
+	if strings.TrimSpace(c.Plugins.Leases.StoragePool) == "" {
+		c.Plugins.Leases.StoragePool = defaultPluginLeaseStoragePool
 	}
 	for i := range c.Plugins.Entries {
 		c.Plugins.Entries[i].Upstream = strings.TrimRight(strings.TrimSpace(c.Plugins.Entries[i].Upstream), "/")
@@ -712,6 +748,17 @@ func (p *PluginsConfig) validate() error {
 	}
 	if _, err := time.ParseDuration(p.HealthInterval); err != nil {
 		return fmt.Errorf("config: plugins.health_interval %q is not a duration", p.HealthInterval)
+	}
+	if p.Leases.Enabled {
+		if strings.TrimSpace(p.Leases.Network) == "" {
+			return errors.New("config: plugins.leases.network is required when plugin leases are enabled")
+		}
+		if _, err := time.ParseDuration(p.Leases.MaxTTL); err != nil {
+			return fmt.Errorf("config: plugins.leases.max_ttl %q is not a duration", p.Leases.MaxTTL)
+		}
+		if _, err := time.ParseDuration(p.Leases.ReapInterval); err != nil {
+			return fmt.Errorf("config: plugins.leases.reap_interval %q is not a duration", p.Leases.ReapInterval)
+		}
 	}
 	for alias, digest := range p.PinnedImages {
 		if strings.TrimSpace(alias) == "" {

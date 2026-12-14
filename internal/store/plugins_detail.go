@@ -137,6 +137,18 @@ func (s *SQLStore) RecordPluginEvent(ctx context.Context, event *PluginEvent) er
 	if event.At.IsZero() {
 		event.At = time.Now().UTC()
 	}
+	// Keep events strictly increasing per plugin. "Newest first" must be
+	// deterministic even on platforms whose clock is coarser than a
+	// nanosecond, and on two events recorded in the same tick.
+	var latest int64
+	if err := s.db.QueryRowContext(ctx, s.rebind(
+		`SELECT COALESCE(MAX(at), 0) FROM plugin_events WHERE plugin_id = ?`),
+		event.PluginID).Scan(&latest); err != nil {
+		return fmt.Errorf("store: read latest plugin event: %w", err)
+	}
+	if nanos := event.At.UnixNano(); nanos <= latest {
+		event.At = time.Unix(0, latest+1).UTC()
+	}
 	const query = `INSERT INTO plugin_events (id, plugin_id, at, kind, message) VALUES (?, ?, ?, ?, ?)`
 	if _, err := s.db.ExecContext(ctx, s.rebind(query),
 		event.ID, event.PluginID, event.At.UnixNano(), event.Kind, event.Message); err != nil {

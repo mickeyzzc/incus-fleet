@@ -66,6 +66,34 @@ my-plugin/
 
 > 部署型插件若用户显式提供 `upstream`，Fleet 会跳过部署，按“接入已有服务”处理。
 
+## 租约能力（leases）
+
+需要运行任务的插件向 fleet 申请**租约**，而不是持有 Incus 凭据。清单里声明预算，由 fleet 强制执行。
+
+```yaml
+capabilities:
+  leases:
+    images: [worker-amd64]          # 必填：允许运行的镜像别名
+    clone_from: [worker-template]   # 可选：允许克隆的实例
+    max_concurrent: 4               # 1-32
+    max_cpu: 16                     # 可选：总 vCPU
+    max_memory_mb: 32768            # 可选：总内存
+    max_ttl_seconds: 3600           # 60-86400，单租约上限
+    name_prefix: job                # 可选：小写标签片段
+```
+
+插件**必须**通过该能力获取算力，**不得**内置 Incus 凭据。fleet **必须**执行以下约束：
+
+1. 每个租约都有 TTL；即使插件已停止或令牌被吊销，回收器仍会删除实例。
+2. 实例名由 fleet 生成（`<prefix>-<plugin>-<id>`），调用方不能指定。
+3. 不向租约注入任何凭据：插件令牌留在插件容器内，worker 从 fleet 拿不到任何东西。
+4. `images` 与 `clone_from` 是白名单；镜像别名在准入时解析为指纹（与安装一致）。
+5. 租约只能接入 `plugins.leases.network`（受管网桥）；拒绝 host 设备、特权模式、嵌套、overlay 和 `raw.*`。
+6. 配额与插入在同一事务内校验；超额返回 `429 lease_quota_exceeded`，绝不返回 500。
+7. 每次状态迁移写入审计（`plugin.lease.create|release|expire`）并发布 `plugin.lease_created|released|expired`。
+8. 请求只能下调、不能上调清单声明的上限；TTL 会被裁剪到 fleet 上限，并返回实际授予值。
+
+接口与错误码见 [api.md](api.md#插件实例租约)。
 ## 安装脚本约定
 
 - 以 `root` 在实例内通过 `sh -s` 执行，工作目录为 `/`；

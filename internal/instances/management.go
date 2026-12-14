@@ -71,9 +71,12 @@ type CreateRequest struct {
 	// Member pins creation to one cluster member. Physical NICs are member
 	// local; the UI supplies the owner so a macvlan device does not land on a
 	// member where the parent interface is missing.
-	Member string     `json:"member,omitempty"`
-	Start  *bool      `json:"start,omitempty"`
-	Disks  []DiskSpec `json:"disks,omitempty"`
+	Member string `json:"member,omitempty"`
+	Start  *bool  `json:"start,omitempty"`
+	// Ephemeral marks a disposable instance: Incus deletes it when it stops.
+	// Plugin leases set this so a crashed worker cannot linger.
+	Ephemeral bool       `json:"ephemeral,omitempty"`
+	Disks     []DiskSpec `json:"disks,omitempty"`
 	// Config adds instance config keys at creation time (for example an OCI
 	// entrypoint with service auth flags).
 	Config map[string]string `json:"config,omitempty"`
@@ -351,6 +354,7 @@ func (s *Service) Create(ctx context.Context, clusterName string, req CreateRequ
 		Type: instanceType,
 		InstancePut: api.InstancePut{
 			Description: req.Description,
+			Ephemeral:   req.Ephemeral,
 			Profiles:    cleanProfiles(req.Profiles),
 			Config:      config,
 			Devices:     devices,

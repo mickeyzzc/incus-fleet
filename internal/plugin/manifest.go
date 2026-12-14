@@ -141,6 +141,30 @@ type Capabilities struct {
 	ProxyAPI       ProxyAPI     `yaml:"proxy_api" json:"proxy_api"`
 	EventWebhook   EventWebhook `yaml:"event_webhook" json:"event_webhook"`
 	Wiring         []Wiring     `yaml:"wiring" json:"wiring"`
+	// Leases lets a plugin borrow short-lived, disposable instances from fleet
+	// instead of holding an Incus credential. Every value is a ceiling the
+	// server enforces; a lease request can only ask for less.
+	Leases LeasesCapability `yaml:"leases" json:"leases"`
+}
+
+// LeasesCapability declares the instance-lease budget a plugin may spend.
+// Images and CloneFrom are allowlists: a lease naming anything else is
+// rejected at admission, not at runtime.
+type LeasesCapability struct {
+	Images        []string `yaml:"images" json:"images"`
+	CloneFrom     []string `yaml:"clone_from,omitempty" json:"clone_from,omitempty"`
+	MaxConcurrent int      `yaml:"max_concurrent" json:"max_concurrent"`
+	MaxCPU        int      `yaml:"max_cpu,omitempty" json:"max_cpu,omitempty"`
+	MaxMemoryMB   int      `yaml:"max_memory_mb,omitempty" json:"max_memory_mb,omitempty"`
+	MaxTTLSeconds int      `yaml:"max_ttl_seconds" json:"max_ttl_seconds"`
+	NamePrefix    string   `yaml:"name_prefix,omitempty" json:"name_prefix,omitempty"`
+}
+
+// Declared reports whether the manifest asks for instance leases. A manifest
+// that sets any lease field must also list at least one image.
+func (c LeasesCapability) Declared() bool {
+	return len(c.Images) > 0 || c.CloneFrom != nil || c.MaxConcurrent != 0 ||
+		c.MaxCPU != 0 || c.MaxMemoryMB != 0 || c.MaxTTLSeconds != 0 || c.NamePrefix != ""
 }
 
 // ProxyTarget names a same-origin UI mount point.
@@ -382,6 +406,10 @@ func (c *Capabilities) validate(tier string) error {
 		}
 	}
 
+	if err := c.Leases.validate(); err != nil {
+		return err
+	}
+
 	// A community plugin must never change fleet core behaviour.
 	if len(c.Wiring) > 0 && tier != TierOfficial {
 		return fmt.Errorf("%w: wiring is only allowed for %s plugins", ErrInvalidManifest, TierOfficial)
@@ -403,6 +431,66 @@ func (c *Capabilities) validate(tier string) error {
 
 	return nil
 }
+
+// leaseNamePrefixRE bounds the name prefix a plugin may reserve. Fleet still
+// prefixes the plugin id and a server-generated suffix, so the value only has
+// to be a short, readable DNS label fragment.
+var leaseNamePrefixRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,20}$`)
+
+// leaseImageRE accepts an Incus image alias or fingerprint.
+var leaseImageRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
+
+func (c LeasesCapability) validate() error {
+	if !c.Declared() {
+		return nil
+	}
+	if len(c.Images) == 0 {
+		return fmt.Errorf("%w: leases.images must list at least one image alias", ErrInvalidManifest)
+	}
+	seen := make(map[string]struct{}, len(c.Images))
+	for _, image := range c.Images {
+		image = strings.TrimSpace(image)
+		if !leaseImageRE.MatchString(image) {
+			return fmt.Errorf("%w: leases.images entry %q is not a valid image alias", ErrInvalidManifest, image)
+		}
+		if _, dup := seen[image]; dup {
+			return fmt.Errorf("%w: duplicate leases.images entry %q", ErrInvalidManifest, image)
+		}
+		seen[image] = struct{}{}
+	}
+	for _, source := range c.CloneFrom {
+		if !leaseImageRE.MatchString(strings.TrimSpace(source)) {
+			return fmt.Errorf("%w: leases.clone_from entry %q is not a valid instance name", ErrInvalidManifest, source)
+		}
+	}
+	if c.MaxConcurrent < 1 || c.MaxConcurrent > maxLeaseConcurrent {
+		return fmt.Errorf("%w: leases.max_concurrent must be 1-%d", ErrInvalidManifest, maxLeaseConcurrent)
+	}
+	if c.MaxTTLSeconds < minLeaseTTLSeconds || c.MaxTTLSeconds > maxLeaseTTLSeconds {
+		return fmt.Errorf("%w: leases.max_ttl_seconds must be %d-%d", ErrInvalidManifest, minLeaseTTLSeconds, maxLeaseTTLSeconds)
+	}
+	if c.MaxCPU < 0 || c.MaxCPU > maxLeaseCPU {
+		return fmt.Errorf("%w: leases.max_cpu must be 0-%d", ErrInvalidManifest, maxLeaseCPU)
+	}
+	if c.MaxMemoryMB < 0 || c.MaxMemoryMB > maxLeaseMemoryMB {
+		return fmt.Errorf("%w: leases.max_memory_mb must be 0-%d", ErrInvalidManifest, maxLeaseMemoryMB)
+	}
+	if c.NamePrefix != "" && !leaseNamePrefixRE.MatchString(c.NamePrefix) {
+		return fmt.Errorf("%w: leases.name_prefix must be a lowercase DNS label fragment", ErrInvalidManifest)
+	}
+
+	return nil
+}
+
+// Lease capability bounds. They keep a manifest typo from asking for a
+// thousand workers or a lease that outlives the cluster maintenance window.
+const (
+	maxLeaseConcurrent = 32
+	minLeaseTTLSeconds = 60
+	maxLeaseTTLSeconds = 86400
+	maxLeaseCPU        = 128
+	maxLeaseMemoryMB   = 262144
+)
 
 func validatePrefix(field, prefix string) error {
 	if !strings.HasPrefix(prefix, "/") {

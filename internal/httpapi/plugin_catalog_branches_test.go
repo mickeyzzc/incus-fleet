@@ -3,6 +3,7 @@ package httpapi
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/mickeyzzc/incus-fleet/internal/config"
@@ -32,6 +33,11 @@ func TestCatalogItemFromManifestBranches(t *testing.T) {
 }
 
 func TestPluginCatalogSkipBranches(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The read-error branch depends on chmod 000 making a file unreadable;
+		// on Windows Go only toggles the read-only attribute.
+		t.Skip("unix permission semantics required")
+	}
 	dir := t.TempDir()
 	for _, name := range []string{"no-manifest", "bad-manifest", "id-mismatch", "vm"} {
 		if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
