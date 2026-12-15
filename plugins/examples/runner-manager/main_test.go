@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -215,5 +216,92 @@ func TestLoadConfigRequiresCredentials(t *testing.T) {
 	}
 	if cfg.PluginID != "runner-manager" || cfg.LeaseTTL != 1800 || cfg.Addr == "" {
 		t.Fatalf("cfg = %#v", cfg)
+	}
+}
+
+func TestPollProvisionsQueuedJobAndReleasesCompleted(t *testing.T) {
+	jobStatus := "queued"
+	var posted LeaseRequest
+	released := ""
+	fleet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/plugins/runner-manager/leases":
+			if err := json.NewDecoder(r.Body).Decode(&posted); err != nil {
+				t.Errorf("decode lease: %v", err)
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"lease-1","instance":"job-runner-manager-poll0001","state":"running"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/plugins/runner-manager/leases":
+			if posted.IdempotencyKey == "" {
+				_, _ = w.Write([]byte(`{"leases":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"leases":[{"id":"lease-1","instance":"job-runner-manager-poll0001","state":"running","annotations":{"job":"847","run":"305","repo":"MiBeeStudio/ci-runner-demo"}}]}`))
+		case r.Method == http.MethodDelete:
+			released = r.URL.Path
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fleet.Close()
+
+	git := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runs":
+			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":305,"status":"queued"}]}`))
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runs/305/jobs":
+			_, _ = w.Write([]byte(`{"jobs":[{"id":847,"status":"` + jobStatus + `","labels":["scout-android"]}]}`))
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runners/registration-token":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"token":"reg-poll"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer git.Close()
+
+	cfg := testConfig()
+	cfg.FleetURL, cfg.GiteaURL = fleet.URL, git.URL
+	m := NewManager(cfg, discard())
+
+	ctx := context.Background()
+	m.pollOnce(ctx)
+	if posted.Image != "scout-runner-amd64" || posted.IdempotencyKey != "job:847" {
+		t.Fatalf("lease request = %#v", posted)
+	}
+	if posted.Annotations["run"] != "305" || posted.Annotations["job"] != "847" {
+		t.Fatalf("annotations = %#v", posted.Annotations)
+	}
+	m.mu.Lock()
+	_, claimed := m.claims["job-runner-manager-poll0001"]
+	m.mu.Unlock()
+	if !claimed {
+		t.Fatal("poll did not store a pending claim")
+	}
+
+	jobStatus = "completed"
+	m.pollOnce(ctx)
+	if released != "/api/v1/plugins/runner-manager/leases/lease-1" {
+		t.Fatalf("released = %q", released)
+	}
+	m.mu.Lock()
+	_, stillClaimed := m.claims["job-runner-manager-poll0001"]
+	m.mu.Unlock()
+	if stillClaimed {
+		t.Fatal("claim survived the release")
+	}
+}
+
+func TestTerminalJobStatus(t *testing.T) {
+	for _, status := range []string{"success", "failure", "cancelled", "SKIPPED", "completed", "missing"} {
+		if !terminalJobStatus(status) {
+			t.Fatalf("%q should be terminal", status)
+		}
+	}
+	for _, status := range []string{"queued", "waiting", "in_progress", "blocked"} {
+		if terminalJobStatus(status) {
+			t.Fatalf("%q should not be terminal", status)
+		}
 	}
 }

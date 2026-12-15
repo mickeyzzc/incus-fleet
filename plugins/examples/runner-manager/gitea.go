@@ -64,3 +64,115 @@ func escapeRepo(repo string) string {
 
 	return strings.Join(parts, "/")
 }
+
+// Job is one Gitea Actions job as the poller sees it.
+type Job struct {
+	ID     int64
+	RunID  int64
+	Status string
+	Labels []string
+}
+
+// terminalJobStatuses are the statuses after which a worker is no longer
+// needed. A missing job counts as terminal too.
+func terminalJobStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "success", "failure", "cancelled", "canceled", "skipped", "completed", "missing":
+		return true
+	default:
+		return false
+	}
+}
+
+// QueuedJobs lists queued jobs across the repository's queued runs. Gitea's
+// webhook delivery refuses private LAN addresses in the default configuration
+// (ALLOWED_HOST_LIST), so polling is the supported path for an internal
+// manager and the webhook stays as the low-latency fast path.
+func (c *GiteaClient) QueuedJobs(ctx context.Context, repo string) ([]Job, error) {
+	endpoint := fmt.Sprintf("%s/api/v1/repos/%s/actions/runs?status=queued&limit=20",
+		strings.TrimRight(c.BaseURL, "/"), escapeRepo(repo))
+	var payload struct {
+		WorkflowRuns []struct {
+			ID     int64  `json:"id"`
+			Status string `json:"status"`
+		} `json:"workflow_runs"`
+	}
+	if err := c.getJSON(ctx, endpoint, &payload); err != nil {
+		return nil, err
+	}
+
+	out := make([]Job, 0)
+	for _, run := range payload.WorkflowRuns {
+		jobs, err := c.runJobs(ctx, repo, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, job := range jobs {
+			if strings.EqualFold(job.Status, "queued") || strings.EqualFold(job.Status, "waiting") {
+				out = append(out, job)
+			}
+		}
+	}
+
+	return out, nil
+}
+
+// JobStatus returns the current status of one job. A job that no longer
+// exists reports "missing", which callers treat as terminal.
+func (c *GiteaClient) JobStatus(ctx context.Context, repo string, runID, jobID int64) (string, error) {
+	jobs, err := c.runJobs(ctx, repo, runID)
+	if err != nil {
+		return "", err
+	}
+	for _, job := range jobs {
+		if job.ID == jobID {
+			return job.Status, nil
+		}
+	}
+
+	return "missing", nil
+}
+
+func (c *GiteaClient) runJobs(ctx context.Context, repo string, runID int64) ([]Job, error) {
+	endpoint := fmt.Sprintf("%s/api/v1/repos/%s/actions/runs/%d/jobs",
+		strings.TrimRight(c.BaseURL, "/"), escapeRepo(repo), runID)
+	var payload struct {
+		Jobs []struct {
+			ID     int64    `json:"id"`
+			Status string   `json:"status"`
+			Labels []string `json:"labels"`
+		} `json:"jobs"`
+	}
+	if err := c.getJSON(ctx, endpoint, &payload); err != nil {
+		return nil, err
+	}
+	out := make([]Job, 0, len(payload.Jobs))
+	for _, job := range payload.Jobs {
+		out = append(out, Job{ID: job.ID, RunID: runID, Status: job.Status, Labels: job.Labels})
+	}
+
+	return out, nil
+}
+
+func (c *GiteaClient) getJSON(ctx context.Context, endpoint string, into any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "token "+c.Token)
+	req.Header.Set("Accept", "application/json")
+	client := c.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return responseError(resp)
+	}
+
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(into)
+}

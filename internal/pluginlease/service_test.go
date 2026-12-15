@@ -60,6 +60,14 @@ func (f *fakeOps) CloneInstance(_ context.Context, _ string, _ string, req insta
 	return instances.Detail{}, nil
 }
 
+func (f *fakeOps) ResolveImageFingerprint(_ string, image string) (string, error) {
+	return "fp:" + image, nil
+}
+
+func (f *fakeOps) Get(_ string, _ string) (instances.Detail, error) {
+	return instances.Detail{Summary: instances.Summary{Location: "member-a"}}, nil
+}
+
 func (f *fakeOps) Delete(_ context.Context, _ string, name string, _, _ bool) error {
 	f.deleted = append(f.deleted, name)
 	return f.deleteErr
@@ -94,7 +102,8 @@ func newTestService(t *testing.T, cfg Config) (*Service, *store.SQLStore, *fakeO
 
 	if err := st.CreateInstalledPlugin(context.Background(), &store.InstalledPlugin{
 		ID: "runner", Name: "Runner", Upstream: "http://192.0.2.10:8080",
-		UIPath: "/plugin/runner", Role: "viewer", Cluster: "c1", Enabled: true,
+		UIPath: "/plugin/runner", Role: "viewer", Cluster: "c1",
+		Instance: "runner-manager", Enabled: true,
 	}); err != nil {
 		t.Fatalf("create installed plugin: %v", err)
 	}
@@ -147,6 +156,9 @@ func TestCreateProvisionsEphemeralWorker(t *testing.T) {
 	}
 	if created.Network != "incusbr0" || created.StoragePool != "default" {
 		t.Fatalf("network/pool = %q/%q", created.Network, created.StoragePool)
+	}
+	if created.Member != "member-a" {
+		t.Fatalf("member = %q, want plugin member", created.Member)
 	}
 	if created.Config["user.fleet.lease"] != lease.ID {
 		t.Fatalf("lease marker = %#v", created.Config)
@@ -390,6 +402,60 @@ func TestContractServesASecondConsumer(t *testing.T) {
 	}
 }
 
+func TestCreateResolvesImageFingerprint(t *testing.T) {
+	svc, _, ops := newTestService(t, Config{MaxTTL: time.Hour})
+	if _, err := svc.Create(context.Background(), "runner", Request{Image: "runner-amd64", TTLSeconds: 60}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ops.created) != 1 || ops.created[0].Image != "fp:runner-amd64" {
+		t.Fatalf("created = %#v", ops.created)
+	}
+}
+
+func TestFailedLeaseRetriesOnSameIdempotencyKey(t *testing.T) {
+	svc, _, ops := newTestService(t, Config{MaxTTL: time.Hour})
+	ops.createErr = errors.New("image not found")
+	if _, err := svc.Create(context.Background(), "runner", Request{
+		Image: "runner-amd64", TTLSeconds: 60, IdempotencyKey: "job:9",
+	}); err == nil {
+		t.Fatal("expected first attempt to fail")
+	}
+	ops.createErr = nil
+	lease, err := svc.Create(context.Background(), "runner", Request{
+		Image: "runner-amd64", TTLSeconds: 60, IdempotencyKey: "job:9",
+	})
+	if err != nil {
+		t.Fatalf("retry error = %v", err)
+	}
+	if lease.State != store.PluginLeaseRunning || len(ops.created) != 2 {
+		t.Fatalf("lease = %#v created=%d", lease, len(ops.created))
+	}
+	if ops.created[1].Member != "member-a" {
+		t.Fatalf("worker not co-located with plugin: member=%q", ops.created[1].Member)
+	}
+	// Releasing finishes the lease; the next poll for the same job requeues it
+	// instead of returning the dead lease.
+	if err := svc.Release(context.Background(), "runner", lease.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	again, err := svc.Create(context.Background(), "runner", Request{
+		Image: "runner-amd64", TTLSeconds: 60, IdempotencyKey: "job:9",
+	})
+	if err != nil || again.State != store.PluginLeaseRunning || len(ops.created) != 3 {
+		t.Fatalf("requeue after release: lease=%#v err=%v created=%d", again, err, len(ops.created))
+	}
+	snapshot := svc.MetricsSnapshot()
+	ok := false
+	for _, entry := range snapshot.Admissions {
+		if entry.Plugin == "runner" && entry.Result == ResultOK && entry.Count == 2 {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Fatalf("admissions = %#v", snapshot.Admissions)
+	}
+}
+
 func TestCreateRejectsInvalidRequest(t *testing.T) {
 	svc, _, _ := newTestService(t, Config{MaxTTL: time.Hour})
 	cases := []Request{
@@ -482,7 +548,8 @@ func TestCreateRequiresConfiguredNetwork(t *testing.T) {
 	manifests := &fakeManifests{items: map[string]plugin.Manifest{"runner": testManifest("runner", testCapability())}}
 	if err := st.CreateInstalledPlugin(context.Background(), &store.InstalledPlugin{
 		ID: "runner", Name: "Runner", Upstream: "http://192.0.2.10:8080",
-		UIPath: "/plugin/runner", Role: "viewer", Cluster: "c1", Enabled: true,
+		UIPath: "/plugin/runner", Role: "viewer", Cluster: "c1",
+		Instance: "runner-manager", Enabled: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -641,5 +708,40 @@ func TestLeaseNameDefaultsAndTTLClamp(t *testing.T) {
 	}
 	if lease.TTLSeconds != 60 {
 		t.Fatalf("ttl = %d", lease.TTLSeconds)
+	}
+}
+
+// cancellingOps cancels the caller's context while the instance is being
+// created, mimicking a client that times out while a large worker image
+// unpacks. Provisioning must still finish under the detached context.
+type cancellingOps struct {
+	*fakeOps
+	cancel context.CancelFunc
+}
+
+func (o *cancellingOps) Create(ctx context.Context, cluster string, req instances.CreateRequest) (instances.Detail, error) {
+	o.cancel()
+	if err := ctx.Err(); err != nil {
+		return instances.Detail{}, err
+	}
+
+	return o.fakeOps.Create(ctx, cluster, req)
+}
+
+func TestCreateSurvivesCallerCancellation(t *testing.T) {
+	svc, _, baseOps := newTestService(t, Config{MaxTTL: time.Hour})
+	ctx, cancel := context.WithCancel(context.Background())
+	svc.ops = &cancellingOps{fakeOps: baseOps, cancel: cancel}
+
+	lease, err := svc.Create(ctx, "runner", Request{Image: "runner-amd64", TTLSeconds: 60})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if lease.State != store.PluginLeaseRunning {
+		t.Fatalf("lease state = %q", lease.State)
+	}
+	stored, err := svc.Get(context.Background(), "runner", lease.ID)
+	if err != nil || stored.State != store.PluginLeaseRunning {
+		t.Fatalf("stored lease = %#v err=%v", stored, err)
 	}
 }

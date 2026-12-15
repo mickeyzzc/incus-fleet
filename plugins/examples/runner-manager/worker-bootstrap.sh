@@ -28,22 +28,48 @@ $(printf '%s' "$payload" | python3 -c 'import json,sys; d=json.load(sys.stdin); 
 EOF
 [ -n "$TOKEN" ] || { log "claim carried no token"; exit 1; }
 
-mkdir -p "$RUNNER_HOME"
+LABELS_YAML=""
+OLDIFS=$IFS
+IFS=',' 
+for label in $LABELS; do
+  label=$(printf '%s' "$label" | tr -d ' ')
+  [ -n "$label" ] || continue
+  LABELS_YAML="$LABELS_YAML
+    - \"$label\""
+done
+IFS=$OLDIFS
+
+mkdir -p "$RUNNER_HOME/logs" "$RUNNER_HOME/cache" "$RUNNER_HOME/.pub-cache" "$RUNNER_HOME/.gradle"
+chown -R "$RUNNER_USER:$RUNNER_USER" "$RUNNER_HOME"
 cat > "$RUNNER_HOME/config.yaml" <<CONFIG
 log:
   level: info
+  job:
+    dir: $RUNNER_HOME/logs
+    retention: 24h
+    max_size: 100MB
 runner:
   file: $RUNNER_HOME/.runner
   capacity: 1
-  timeout: 3h
-  fetch_timeout: 30s
-  fetch_interval: 2s
+  labels:$LABELS_YAML
+  envs:
+    LANG: C.UTF-8
+    LC_ALL: C.UTF-8
+    HOME: $RUNNER_HOME
+    ANDROID_HOME: /opt/android-sdk
+    ANDROID_SDK_ROOT: /opt/android-sdk
+    JAVA_HOME: /usr/lib/jvm/java-21-openjdk-amd64
+    FLUTTER_ROOT: /opt/flutter
+    PUB_CACHE: $RUNNER_HOME/.pub-cache
+    GRADLE_USER_HOME: $RUNNER_HOME/.gradle
+    FLUTTER_STORAGE_BASE_URL: https://storage.flutter-io.cn
+    PATH: /opt/flutter/bin:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/opt/android-sdk/build-tools/36.0.0:/usr/lib/jvm/java-21-openjdk-amd64/bin:/usr/local/go/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
 cache:
   enabled: false
-host:
-  workdir_parent: $RUNNER_HOME
+metrics:
+  enabled: false
 CONFIG
-chown -R "$RUNNER_USER:$RUNNER_USER" "$RUNNER_HOME"
+chown "$RUNNER_USER:$RUNNER_USER" "$RUNNER_HOME/config.yaml"
 chmod 0600 "$RUNNER_HOME/config.yaml"
 
 log "registering ephemeral runner $INSTANCE with $GITEA_URL (labels: $LABELS)"
