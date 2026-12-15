@@ -262,6 +262,25 @@ func (s *SQLStore) UpdatePluginLeaseState(ctx context.Context, id, state, detail
 	return nil
 }
 
+// RequeuePluginLease resets a finished lease for another provisioning attempt:
+// a job retried after its earlier worker was released or failed keeps its
+// idempotency row and name instead of minting a second record.
+func (s *SQLStore) RequeuePluginLease(ctx context.Context, id string, expiresAt, now time.Time) error {
+	const query = `UPDATE plugin_leases
+		SET state = ?, detail = '', created_at = ?, expires_at = ?, released_at = 0
+		WHERE id = ?`
+	result, err := s.db.ExecContext(ctx, s.rebind(query),
+		PluginLeaseProvisioning, now.UnixNano(), expiresAt.UnixNano(), id)
+	if err != nil {
+		return fmt.Errorf("store: requeue plugin lease: %w", err)
+	}
+	if n, err := result.RowsAffected(); err == nil && n == 0 {
+		return ErrNotFound
+	}
+
+	return nil
+}
+
 // LeaseUsage reports the budget a plugin currently consumes. The manifest
 // provides the ceiling; the store only counts.
 func (s *SQLStore) LeaseUsage(ctx context.Context, pluginID string) (active, cpu, memoryMB int, err error) {

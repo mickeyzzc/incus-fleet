@@ -96,6 +96,21 @@ Add a repository webhook:
 The manager reacts to `queued` (create a lease) and `completed` (release it).
 A missed `completed` event is not fatal: the lease TTL reaps the worker.
 
+### Polling fallback (enabled by default)
+
+Gitea refuses to deliver webhooks to private LAN addresses under its default
+`[webhook] ALLOWED_HOST_LIST` setting, so the manager also polls:
+
+- every `poll_interval` (default `15s`) it lists queued runs and their jobs
+  through `/api/v1/repos/{repo}/actions/runs?status=queued` and
+  `/actions/runs/{id}/jobs`;
+- jobs matching `runner_labels` get a lease (the `job:<id>` idempotency key
+  keeps webhook and poller from creating two workers);
+- active leases that carry a `run` annotation are released once their job
+  reaches a terminal status.
+
+Set `poll_interval='0'` to disable polling when webhooks work.
+
 ## Verify
 
 ```bash

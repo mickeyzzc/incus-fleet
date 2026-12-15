@@ -432,7 +432,7 @@ token 鉴权。令牌管理由 `read:own-tokens` 保护，
 | Worker | 租约实例（按任务、一次性） | 只有管理器发放的一次性凭据 |
 | fleet | 控制面 | 预算、归属、TTL、审计 |
 
-Worker 以 `ephemeral: true` 创建，停机即由 Incus 删除；TTL 到期后由 fleet 回收器删除，即使管理器已经崩溃。插件令牌只带 `read:leases` / `write:leases`，从不带 `write:instances`，也从不注入 worker。
+Worker 以 `ephemeral: true` 创建，停机即由 Incus 删除，并且**与插件实例位于同一集群成员**：集群网桥是按成员各自的，落在其他成员的 worker 无法连到发放 claim 的管理器；TTL 到期后由 fleet 回收器删除，即使管理器已经崩溃。插件令牌只带 `read:leases` / `write:leases`，从不带 `write:instances`，也从不注入 worker。
 
 ### 预算与审批
 

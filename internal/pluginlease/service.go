@@ -21,6 +21,11 @@ import (
 	"github.com/mickeyzzc/incus-fleet/internal/store"
 )
 
+// provisionTimeout bounds one instance create/start after admission. It is
+// deliberately longer than any HTTP client timeout: the lease row exists, so
+// the work must reach a terminal state even if the caller disconnected.
+const provisionTimeout = 10 * time.Minute
+
 // Errors returned by the lease service. The HTTP layer maps each to a status
 // code so a plugin can tell "retry later" apart from "you are not allowed".
 var (
@@ -59,6 +64,7 @@ type Store interface {
 	ListAllPluginLeases(ctx context.Context, includeReleased bool, limit int) ([]*store.PluginLease, error)
 	ListExpiredPluginLeases(ctx context.Context, now time.Time, limit int) ([]*store.PluginLease, error)
 	UpdatePluginLeaseState(ctx context.Context, id, state, detail string, releasedAt time.Time) error
+	RequeuePluginLease(ctx context.Context, id string, expiresAt, now time.Time) error
 	LeaseUsage(ctx context.Context, pluginID string) (int, int, int, error)
 	GetInstalledPlugin(ctx context.Context, id string) (*store.InstalledPlugin, error)
 	RecordHostAudit(ctx context.Context, entry *store.HostAudit) error
@@ -75,6 +81,8 @@ type InstanceOps interface {
 	Create(ctx context.Context, cluster string, req instances.CreateRequest) (instances.Detail, error)
 	CloneInstance(ctx context.Context, cluster, source string, req instances.CloneRequest) (instances.Detail, error)
 	Delete(ctx context.Context, cluster, name string, force, deleteVolumes bool) error
+	ResolveImageFingerprint(cluster string, image string) (string, error)
+	Get(cluster, name string) (instances.Detail, error)
 }
 
 // Request is one lease application. Sizes and TTL may only lower the manifest
@@ -167,7 +175,13 @@ func (s *Service) Create(ctx context.Context, pluginID string, req Request) (lea
 	if req.IdempotencyKey != "" {
 		existing, err := s.store.GetPluginLeaseByIdempotencyKey(ctx, pluginID, req.IdempotencyKey)
 		if err == nil {
-			return existing, nil
+			if existing.State == store.PluginLeaseProvisioning || existing.State == store.PluginLeaseRunning {
+				return existing, nil
+			}
+			// A finished attempt (failed, released or expired) left no worker
+			// behind. Requeue the row so a retried job gets a fresh worker
+			// instead of being blocked forever on its idempotency key.
+			return s.requeue(ctx, existing, capability, req)
 		}
 		if !errors.Is(err, store.ErrNotFound) {
 			return nil, err
@@ -203,19 +217,55 @@ func (s *Service) Create(ctx context.Context, pluginID string, req Request) (lea
 		return nil, err
 	}
 
-	if err := s.provision(ctx, lease, req); err != nil {
-		_ = s.store.UpdatePluginLeaseState(ctx, lease.ID, store.PluginLeaseFailed, err.Error(), now)
+	// Provisioning creates and starts an instance, which for a large worker
+	// image can outlive the caller's HTTP timeout. Detach from the request
+	// cancellation so a client giving up leaves a consistent lease: running
+	// on success, failed on error, never stuck in provisioning.
+	provisionCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), provisionTimeout)
+	defer cancel()
+	if err := s.provision(provisionCtx, lease, req); err != nil {
+		_ = s.store.UpdatePluginLeaseState(provisionCtx, lease.ID, store.PluginLeaseFailed, err.Error(), now)
 		lease.State = store.PluginLeaseFailed
 		s.audit(ctx, lease, "plugin.lease.create", "error", err.Error())
 		return nil, err
 	}
 
-	if err := s.store.UpdatePluginLeaseState(ctx, lease.ID, store.PluginLeaseRunning, "", time.Time{}); err != nil {
+	if err := s.store.UpdatePluginLeaseState(provisionCtx, lease.ID, store.PluginLeaseRunning, "", time.Time{}); err != nil {
 		return nil, err
 	}
 	lease.State = store.PluginLeaseRunning
 	s.audit(ctx, lease, "plugin.lease.create", "ok",
 		fmt.Sprintf("image=%s cpu=%d memory_mb=%d ttl=%s", lease.Image, lease.CPU, lease.MemoryMB, ttl))
+	s.publish(ctx, plugin.EventLeaseCreated, lease.ID)
+
+	return lease, nil
+}
+
+// requeue re-provisions a finished lease in place under a fresh TTL.
+func (s *Service) requeue(ctx context.Context, lease *store.PluginLease, capability plugin.LeasesCapability, req Request) (*store.PluginLease, error) {
+	now := s.cfg.Clock().UTC()
+	ttl := req.effectiveTTL(capability, s.cfg.MaxTTL)
+	if err := s.store.RequeuePluginLease(ctx, lease.ID, now.Add(ttl), now); err != nil {
+		return nil, err
+	}
+	lease.State = store.PluginLeaseProvisioning
+	lease.CreatedAt = now
+	lease.ExpiresAt = now.Add(ttl)
+	lease.ReleasedAt = time.Time{}
+	provisionCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), provisionTimeout)
+	defer cancel()
+	if err := s.provision(provisionCtx, lease, req); err != nil {
+		_ = s.store.UpdatePluginLeaseState(provisionCtx, lease.ID, store.PluginLeaseFailed, err.Error(), now)
+		lease.State = store.PluginLeaseFailed
+		s.audit(ctx, lease, "plugin.lease.create", "error", err.Error())
+
+		return nil, err
+	}
+	if err := s.store.UpdatePluginLeaseState(provisionCtx, lease.ID, store.PluginLeaseRunning, "", time.Time{}); err != nil {
+		return nil, err
+	}
+	lease.State = store.PluginLeaseRunning
+	s.audit(ctx, lease, "plugin.lease.create", "ok", "requeued after previous attempt finished")
 	s.publish(ctx, plugin.EventLeaseCreated, lease.ID)
 
 	return lease, nil
@@ -402,10 +452,22 @@ func (s *Service) provision(ctx context.Context, lease *store.PluginLease, req R
 		return nil
 	}
 
-	_, err := s.ops.Create(ctx, lease.Cluster, instances.CreateRequest{
+	fingerprint, err := s.ops.ResolveImageFingerprint(lease.Cluster, lease.Image)
+	if err != nil {
+		return fmt.Errorf("pluginlease: resolve image %s: %w", lease.Image, err)
+	}
+	// Co-locate the worker with the plugin instance. A cluster bridge network
+	// is per member, so a worker scheduled elsewhere cannot reach the manager
+	// that is supposed to hand it a claim.
+	member, err := s.pluginMember(ctx, lease)
+	if err != nil {
+		return err
+	}
+	_, err = s.ops.Create(ctx, lease.Cluster, instances.CreateRequest{
 		Name:        lease.Instance,
 		Type:        "container",
-		Image:       lease.Image,
+		Member:      member,
+		Image:       fingerprint,
 		Description: leaseDescription(lease),
 		CPU:         strconv.Itoa(lease.CPU),
 		Memory:      fmt.Sprintf("%dMiB", lease.MemoryMB),
@@ -422,6 +484,22 @@ func (s *Service) provision(ctx context.Context, lease *store.PluginLease, req R
 	}
 
 	return nil
+}
+
+// pluginMember resolves the cluster member that hosts the plugin instance.
+// An empty result lets fleet's scheduler pick when the instance lookup is
+// unavailable, so a temporarily unreachable manager does not block jobs.
+func (s *Service) pluginMember(ctx context.Context, lease *store.PluginLease) (string, error) {
+	installed, err := s.store.GetInstalledPlugin(ctx, lease.PluginID)
+	if err != nil || strings.TrimSpace(installed.Instance) == "" {
+		return "", nil
+	}
+	detail, err := s.ops.Get(lease.Cluster, installed.Instance)
+	if err != nil {
+		return "", nil
+	}
+
+	return strings.TrimSpace(detail.Location), nil
 }
 
 func (s *Service) audit(ctx context.Context, lease *store.PluginLease, action, result, detail string) {

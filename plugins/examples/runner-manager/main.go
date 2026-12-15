@@ -7,6 +7,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -39,6 +40,10 @@ type Config struct {
 	ClaimSecret   string
 	WebhookSecret string
 	ClaimTTL      time.Duration
+	// PollInterval enables the Gitea polling fallback (0 disables it). The
+	// webhook stays the fast path; polling works where Gitea refuses private
+	// webhook targets.
+	PollInterval time.Duration
 }
 
 // PendingClaim is one worker's one-time registration hand-off.
@@ -73,7 +78,9 @@ func NewManager(cfg Config, log *slog.Logger) *Manager {
 			BaseURL: strings.TrimRight(cfg.FleetURL, "/"),
 			Token:   cfg.FleetToken,
 			Plugin:  cfg.PluginID,
-			HTTP:    &http.Client{Timeout: 30 * time.Second},
+			// Creating a lease starts a container; a large worker image can
+			// take well over a minute to unpack on a slow pool.
+			HTTP: &http.Client{Timeout: 10 * time.Minute},
 		},
 		gitea: &GiteaClient{
 			BaseURL: strings.TrimRight(cfg.GiteaURL, "/"),
@@ -186,29 +193,39 @@ func (m *Manager) provision(r *http.Request, w http.ResponseWriter, event webhoo
 		writeJSON(w, http.StatusOK, map[string]any{"ignored": "labels", "labels": event.WorkflowJob.Labels})
 		return
 	}
-
-	token, err := m.gitea.RegistrationToken(r.Context(), m.cfg.Repo)
+	lease, err := m.provisionJob(r.Context(), event.WorkflowJob.ID, 0, event.WorkflowJob.Labels)
 	if err != nil {
-		m.log.Error("mint registration token", "error", err)
-		writeError(w, http.StatusBadGateway, "gitea registration token failed")
+		m.log.Error("provision job", "job", event.WorkflowJob.ID, "error", err)
+		writeError(w, http.StatusBadGateway, "lease provisioning failed")
 		return
 	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"lease": lease.ID, "instance": lease.Instance})
+}
 
-	key := "job:" + strconv.FormatInt(event.WorkflowJob.ID, 10)
-	lease, err := m.fleet.CreateLease(r.Context(), LeaseRequest{
+// provisionJob mints one registration token and asks fleet for one worker. It
+// is shared by the webhook and the poller; the idempotency key makes a job that
+// both paths observe produce a single lease.
+func (m *Manager) provisionJob(ctx context.Context, jobID, runID int64, labels []string) (*Lease, error) {
+	token, err := m.gitea.RegistrationToken(ctx, m.cfg.Repo)
+	if err != nil {
+		return nil, fmt.Errorf("gitea registration token: %w", err)
+	}
+	annotations := map[string]string{
+		"job":  strconv.FormatInt(jobID, 10),
+		"repo": m.cfg.Repo,
+	}
+	if runID > 0 {
+		annotations["run"] = strconv.FormatInt(runID, 10)
+	}
+	lease, err := m.fleet.CreateLease(ctx, LeaseRequest{
 		Image:          m.cfg.WorkerImage,
 		TTLSeconds:     m.cfg.LeaseTTL,
 		Purpose:        "gitea-job",
-		IdempotencyKey: key,
-		Annotations: map[string]string{
-			"job":  strconv.FormatInt(event.WorkflowJob.ID, 10),
-			"repo": m.cfg.Repo,
-		},
+		IdempotencyKey: "job:" + strconv.FormatInt(jobID, 10),
+		Annotations:    annotations,
 	})
 	if err != nil {
-		m.log.Error("create lease", "job", event.WorkflowJob.ID, "error", err)
-		writeError(w, http.StatusBadGateway, "fleet lease failed")
-		return
+		return nil, fmt.Errorf("fleet lease: %w", err)
 	}
 
 	m.mu.Lock()
@@ -217,33 +234,123 @@ func (m *Manager) provision(r *http.Request, w http.ResponseWriter, event webhoo
 		Expires: m.now().Add(m.claimTTL()),
 	}
 	m.mu.Unlock()
+	m.log.Info("lease provisioned", "job", jobID, "instance", lease.Instance, "lease", lease.ID)
+	if lease.Instance == "" {
+		return nil, fmt.Errorf("fleet returned a lease without an instance")
+	}
 
-	m.log.Info("lease provisioned", "job", event.WorkflowJob.ID, "instance", lease.Instance, "lease", lease.ID)
-	writeJSON(w, http.StatusAccepted, map[string]any{"lease": lease.ID, "instance": lease.Instance})
+	return lease, nil
 }
 
 func (m *Manager) releaseJob(r *http.Request, w http.ResponseWriter, event webhookEvent) {
-	leases, err := m.fleet.ListLeases(r.Context(), false)
+	released, err := m.releaseByJobID(r.Context(), event.WorkflowJob.ID)
 	if err != nil {
-		m.log.Warn("list leases for release", "error", err)
-		writeError(w, http.StatusBadGateway, "fleet lease list failed")
+		m.log.Warn("release lease", "job", event.WorkflowJob.ID, "error", err)
+		writeError(w, http.StatusBadGateway, "fleet release failed")
 		return
 	}
-	job := strconv.FormatInt(event.WorkflowJob.ID, 10)
+	writeJSON(w, http.StatusOK, map[string]any{"released": released})
+}
+
+// releaseByJobID releases every active lease that belongs to one job and
+// returns the lease id it released (empty when nothing matched).
+func (m *Manager) releaseByJobID(ctx context.Context, jobID int64) (string, error) {
+	leases, err := m.fleet.ListLeases(ctx, false)
+	if err != nil {
+		return "", fmt.Errorf("fleet lease list: %w", err)
+	}
+	job := strconv.FormatInt(jobID, 10)
 	for _, lease := range leases {
 		if lease.Annotations["job"] != job {
 			continue
 		}
-		if err := m.fleet.ReleaseLease(r.Context(), lease.ID); err != nil {
-			m.log.Warn("release lease", "lease", lease.ID, "error", err)
-			writeError(w, http.StatusBadGateway, "fleet release failed")
-			return
+		if err := m.fleet.ReleaseLease(ctx, lease.ID); err != nil {
+			return "", fmt.Errorf("fleet release %s: %w", lease.ID, err)
 		}
 		m.forgetClaims(lease.Instance)
-		writeJSON(w, http.StatusOK, map[string]any{"released": lease.ID})
+
+		return lease.ID, nil
+	}
+
+	return "", nil
+}
+
+// pollOnce reconciles the queue: queued jobs get a worker, and leases whose
+// job finished are released. It is idempotent, so a failed pass simply retries
+// on the next tick.
+func (m *Manager) pollOnce(ctx context.Context) {
+	leases, err := m.fleet.ListLeases(ctx, false)
+	if err != nil {
+		m.log.Warn("poll leases", "error", err)
+	}
+	active := make(map[int64]struct{}, len(leases))
+	for _, lease := range leases {
+		if jobID, err := strconv.ParseInt(lease.Annotations["job"], 10, 64); err == nil {
+			active[jobID] = struct{}{}
+		}
+	}
+
+	jobs, err := m.gitea.QueuedJobs(ctx, m.cfg.Repo)
+	if err != nil {
+		m.log.Warn("poll queued jobs", "error", err)
+	}
+	for _, job := range jobs {
+		if !labelsMatch(job.Labels, m.cfg.Labels) {
+			continue
+		}
+		if _, held := active[job.ID]; held {
+			// A worker already exists or its claim is pending; minting another
+			// registration token would only churn Gitea runners.
+			continue
+		}
+		if _, err := m.provisionJob(ctx, job.ID, job.RunID, job.Labels); err != nil {
+			m.log.Warn("poll provision", "job", job.ID, "error", err)
+		}
+	}
+
+	for _, lease := range leases {
+		jobID, err := strconv.ParseInt(lease.Annotations["job"], 10, 64)
+		if err != nil || jobID <= 0 {
+			continue
+		}
+		runID, err := strconv.ParseInt(lease.Annotations["run"], 10, 64)
+		if err != nil || runID <= 0 {
+			// Webhook-provisioned leases carry no run id; the completed
+			// webhook or the lease TTL closes them.
+			continue
+		}
+		status, err := m.gitea.JobStatus(ctx, m.cfg.Repo, runID, jobID)
+		if err != nil {
+			m.log.Warn("poll job status", "job", jobID, "run", runID, "error", err)
+			continue
+		}
+		if !terminalJobStatus(status) {
+			continue
+		}
+		if err := m.fleet.ReleaseLease(ctx, lease.ID); err != nil {
+			m.log.Warn("poll release", "lease", lease.ID, "error", err)
+			continue
+		}
+		m.forgetClaims(lease.Instance)
+		m.log.Info("lease released after job finished", "job", jobID, "lease", lease.ID, "status", status)
+	}
+}
+
+// RunPoller drives pollOnce until the context is cancelled.
+func (m *Manager) RunPoller(ctx context.Context) {
+	if m.cfg.PollInterval <= 0 {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"released": nil})
+	ticker := time.NewTicker(m.cfg.PollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			m.pollOnce(ctx)
+		}
+	}
 }
 
 func (m *Manager) handleClaim(w http.ResponseWriter, r *http.Request) {
@@ -385,6 +492,12 @@ func LoadConfig() (Config, error) {
 	if claim, err := time.ParseDuration(lookupEnv("CLAIM_TTL", "claim_ttl")); err == nil {
 		cfg.ClaimTTL = claim
 	}
+	cfg.PollInterval = 15 * time.Second
+	if raw := lookupEnv("POLL_INTERVAL", "poll_interval"); raw != "" {
+		if interval, err := time.ParseDuration(raw); err == nil {
+			cfg.PollInterval = interval
+		}
+	}
 
 	missing := make([]string, 0, 4)
 	for name, value := range map[string]string{
@@ -430,7 +543,11 @@ func main() {
 		Handler:           manager.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	log.Info("runner manager listening", "address", cfg.Addr, "repo", cfg.Repo, "labels", cfg.Labels)
+	if cfg.PollInterval > 0 {
+		go manager.RunPoller(context.Background())
+	}
+	log.Info("runner manager listening", "address", cfg.Addr, "repo", cfg.Repo,
+		"labels", cfg.Labels, "poll_interval", cfg.PollInterval.String())
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("server stopped", "error", err)
 		os.Exit(1)

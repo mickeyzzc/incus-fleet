@@ -691,6 +691,11 @@ func (s *Service) Delete(ctx context.Context, clusterName, name string, force, d
 
 	op, err := client.DeleteInstance(name)
 	if err != nil {
+		// An ephemeral instance deletes itself the moment it stops, so the
+		// explicit delete after our own stop legitimately reports not found.
+		if isNotFound(err) && state != nil {
+			return nil
+		}
 		return fmt.Errorf("instances: delete %s:%s: %w", clusterName, name, err)
 	}
 	if err := waitOperation(ctx, op, "delete "+name); err != nil {
@@ -750,6 +755,33 @@ func (s *Service) deleteAttachedVolumes(client clusters.InstanceServer, clusterN
 			}
 		}
 	}
+}
+
+// ResolveImageFingerprint maps an image alias or fingerprint to the concrete
+// fingerprint Incus accepts at instance creation. Plugin leases allow either
+// form in the manifest allowlist; the allowlist check happens before this
+// call, so resolution cannot widen what a plugin asked for.
+func (s *Service) ResolveImageFingerprint(clusterName, image string) (string, error) {
+	image = strings.TrimSpace(image)
+	if image == "" {
+		return "", fmt.Errorf("%w: image is required", ErrInvalidRequest)
+	}
+	images, err := s.Images(clusterName)
+	if err != nil {
+		return "", err
+	}
+	for _, item := range images {
+		if item.Fingerprint == image {
+			return item.Fingerprint, nil
+		}
+		for _, alias := range item.Aliases {
+			if alias == image {
+				return item.Fingerprint, nil
+			}
+		}
+	}
+
+	return "", fmt.Errorf("%w: image %q not found on %s", ErrInvalidRequest, image, clusterName)
 }
 
 // Images lists the local images available on a cluster.

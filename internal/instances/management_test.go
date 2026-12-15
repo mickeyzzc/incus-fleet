@@ -728,6 +728,30 @@ func TestImages(t *testing.T) {
 	}
 }
 
+func TestResolveImageFingerprint(t *testing.T) {
+	srv := &incusfake.Server{Images: []api.Image{{
+		Fingerprint: "abc123", Aliases: []api.ImageAlias{{Name: "scout-runner-amd64"}},
+		Architecture: "x86_64", Type: "container",
+	}}}
+	svc := newTestService(t, map[string]*incusfake.Server{"c1": srv})
+
+	for _, input := range []string{"scout-runner-amd64", "abc123"} {
+		fingerprint, err := svc.ResolveImageFingerprint("c1", input)
+		if err != nil || fingerprint != "abc123" {
+			t.Fatalf("ResolveImageFingerprint(%q) = %q, %v", input, fingerprint, err)
+		}
+	}
+	if _, err := svc.ResolveImageFingerprint("c1", "missing"); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("missing image error = %v", err)
+	}
+	if _, err := svc.ResolveImageFingerprint("c1", " "); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("empty image error = %v", err)
+	}
+	if _, err := svc.ResolveImageFingerprint("nope", "abc123"); err == nil {
+		t.Fatal("unknown cluster should fail")
+	}
+}
+
 func TestPoolQuotaSupport(t *testing.T) {
 	cases := []struct {
 		driver string

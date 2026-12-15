@@ -547,7 +547,10 @@ The split is deliberate:
 | Worker | a leased instance (per job, ephemeral) | nothing but the one-time credential the manager hands it |
 | Fleet | control plane | budget, ownership, TTL, audit |
 
-A worker is created with `ephemeral: true`, so Incus deletes it when it stops.
+A worker is created with `ephemeral: true`, so Incus deletes it when it stops,
+and on the **same cluster member as the plugin instance**: a cluster bridge
+network is per member, so a worker scheduled elsewhere could not reach the
+manager that hands out its claim.
 Fleet's reaper deletes it when the TTL expires, even if the manager crashed.
 The plugin token carries `read:leases` and `write:leases` — never
 `write:instances` — and it is never injected into a worker.

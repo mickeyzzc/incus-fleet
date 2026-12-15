@@ -75,6 +75,10 @@ install:
       label: Gitea webhook secret (HMAC-SHA256)
       type: text
       default: ""
+    - name: poll_interval
+      label: Queue polling interval (e.g. 15s; 0 disables polling)
+      type: text
+      default: "15s"
 
 capabilities:
   deploy_instance: true

@@ -49,6 +49,18 @@ func (f *leaseFakes) CloneInstance(context.Context, string, string, instances.Cl
 	return instances.Detail{}, nil
 }
 
+func (f *leaseFakes) ResolveImageFingerprint(_ string, image string) (string, error) {
+	return "fp:" + image, nil
+}
+
+// leaseOps adds the instance-side Get the lease service needs; leaseFakes
+// already satisfies the manifest source's Get(id) with a different signature.
+type leaseOps struct{ *leaseFakes }
+
+func (o leaseOps) Get(_ string, _ string) (instances.Detail, error) {
+	return instances.Detail{Summary: instances.Summary{Location: "member-a"}}, nil
+}
+
 func (f *leaseFakes) Delete(_ context.Context, _ string, name string, _, _ bool) error {
 	f.deleted = append(f.deleted, name)
 	return nil
@@ -94,7 +106,7 @@ func newLeaseFixture(t *testing.T, authn *auth.Authenticator) (*apiFixture, *lea
 		}); err != nil {
 			t.Fatalf("create installed scanner: %v", err)
 		}
-		d.Leases = pluginlease.New(d.Store, fakes, fakes, pluginlease.Config{
+		d.Leases = pluginlease.New(d.Store, fakes, leaseOps{fakes}, pluginlease.Config{
 			Enabled: true, Network: "incusbr0", StoragePool: "default",
 			MaxTTL: time.Hour, ReapInterval: time.Minute,
 			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
