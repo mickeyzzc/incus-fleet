@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -330,6 +331,156 @@ func TestPollProvisionsQueuedJobAndReleasesCompleted(t *testing.T) {
 	m.mu.Unlock()
 	if stillClaimed {
 		t.Fatal("claim survived the release")
+	}
+}
+
+func TestQueuedJobsOrderAndRunnerLookup(t *testing.T) {
+	git := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runs":
+			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":341},{"id":340}]}`))
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runs/341/jobs":
+			_, _ = w.Write([]byte(`{"jobs":[{"id":900,"status":"queued","labels":["scout-android"]}]}`))
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runs/340/jobs":
+			_, _ = w.Write([]byte(`{"jobs":[{"id":899,"status":"queued","labels":["scout-android"]}]}`))
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runners":
+			_, _ = w.Write([]byte(`{"runners":[{"name":"job-runner-manager-abc"},{"name":" "}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer git.Close()
+	client := &GiteaClient{BaseURL: git.URL, Token: "t"}
+	jobs, err := client.QueuedJobs(context.Background(), "MiBeeStudio/mibeescout")
+	if err != nil {
+		t.Fatalf("QueuedJobs() error = %v", err)
+	}
+	if len(jobs) != 2 || jobs[0].ID != 899 || jobs[1].ID != 900 {
+		t.Fatalf("queued jobs order = %#v", jobs)
+	}
+	names, err := client.Runners(context.Background(), "MiBeeStudio/mibeescout")
+	if err != nil {
+		t.Fatalf("Runners() error = %v", err)
+	}
+	if _, ok := names["job-runner-manager-abc"]; !ok || len(names) != 1 {
+		t.Fatalf("runner names = %#v", names)
+	}
+}
+
+func TestPollReleasesLeaseAfterWorkerExited(t *testing.T) {
+	released := []string{}
+	fleet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			_, _ = w.Write([]byte(`{"leases":[{"id":"lease-1","instance":"job-1","state":"running","annotations":{"job":"900","run":"341","repo":"MiBeeStudio/mibeescout"}}]}`))
+		case http.MethodDelete:
+			released = append(released, r.URL.Path)
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer fleet.Close()
+	git := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runs":
+			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":341}]}`))
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runs/341/jobs":
+			_, _ = w.Write([]byte(`{"jobs":[{"id":900,"status":"queued","labels":["scout-android"]}]}`))
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runners":
+			_, _ = w.Write([]byte(`{"runners":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer git.Close()
+	cfg := testConfig()
+	cfg.FleetURL, cfg.GiteaURL = fleet.URL, git.URL
+	m := NewManager(cfg, discard())
+
+	m.pollOnce(context.Background())
+	if len(released) != 0 {
+		t.Fatalf("released after one absent poll: %#v", released)
+	}
+	m.pollOnce(context.Background())
+	if len(released) != 1 || released[0] != "/api/v1/plugins/runner-manager/leases/lease-1" {
+		t.Fatalf("released = %#v", released)
+	}
+}
+
+func TestPollKeepsLeaseWhileRunnerPresent(t *testing.T) {
+	released := []string{}
+	fleet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			released = append(released, r.URL.Path)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_, _ = w.Write([]byte(`{"leases":[{"id":"lease-1","instance":"job-1","state":"running","annotations":{"job":"900","run":"341"}}]}`))
+	}))
+	defer fleet.Close()
+	git := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runs":
+			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":341}]}`))
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runs/341/jobs":
+			_, _ = w.Write([]byte(`{"jobs":[{"id":900,"status":"queued","labels":["scout-android"]}]}`))
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runners":
+			_, _ = w.Write([]byte(`{"runners":[{"name":"job-1"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer git.Close()
+	cfg := testConfig()
+	cfg.FleetURL, cfg.GiteaURL = fleet.URL, git.URL
+	m := NewManager(cfg, discard())
+	m.pollOnce(context.Background())
+	m.pollOnce(context.Background())
+	if len(released) != 0 {
+		t.Fatalf("released while runner present: %#v", released)
+	}
+}
+
+func TestPollKeepsLeaseWithPendingClaim(t *testing.T) {
+	released := []string{}
+	fleet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			released = append(released, r.URL.Path)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_, _ = w.Write([]byte(`{"leases":[{"id":"lease-1","instance":"job-1","state":"running","annotations":{"job":"900","run":"341"}}]}`))
+	}))
+	defer fleet.Close()
+	git := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runs":
+			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":341}]}`))
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runs/341/jobs":
+			_, _ = w.Write([]byte(`{"jobs":[{"id":900,"status":"queued","labels":["scout-android"]}]}`))
+		case "/api/v1/repos/MiBeeStudio/mibeescout/actions/runners":
+			_, _ = w.Write([]byte(`{"runners":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer git.Close()
+	cfg := testConfig()
+	cfg.FleetURL, cfg.GiteaURL = fleet.URL, git.URL
+	m := NewManager(cfg, discard())
+	m.claims["job-1"] = PendingClaim{Token: "reg", GiteaURL: git.URL, Labels: cfg.Labels, Expires: time.Now().Add(time.Minute)}
+	m.pollOnce(context.Background())
+	m.pollOnce(context.Background())
+	if len(released) != 0 {
+		t.Fatalf("released with pending claim: %#v", released)
+	}
+}
+
+func TestIsQuotaExceeded(t *testing.T) {
+	if isQuotaExceeded(nil) || isQuotaExceeded(errors.New("other")) {
+		t.Fatal("unexpected quota classification")
+	}
+	if !isQuotaExceeded(errors.New("fleet lease: 429 Too Many Requests: lease_quota_exceeded")) {
+		t.Fatal("quota error not detected")
 	}
 }
 

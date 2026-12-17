@@ -111,11 +111,15 @@ Gitea refuses to deliver webhooks to private LAN addresses under its default
 
 - every `poll_interval` (default `15s`) it lists queued runs and their jobs
   through `/api/v1/repos/{repo}/actions/runs?status=queued` and
-  `/actions/runs/{id}/jobs`;
+  `/actions/runs/{id}/jobs`, oldest job first, matching Gitea's assignment
+  order;
 - jobs matching `runner_labels` get a lease (the `job:<id>` idempotency key
-  keeps webhook and poller from creating two workers);
-- active leases that carry a `run` annotation are released once their job
-  reaches a terminal status.
+  keeps webhook and poller from creating two workers); when the manifest
+  quota is full the remaining queued jobs wait for a later poll;
+- active leases are released once their annotated job reaches a terminal
+  status, or after two consecutive polls find the worker gone from the repo
+  runner list while no claim is pending (a worker may legally be handed a
+  different queued job by Gitea, and ephemeral runners disappear on exit).
 
 Set `poll_interval='0'` to disable polling when webhooks work.
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -113,8 +114,37 @@ func (c *GiteaClient) QueuedJobs(ctx context.Context, repo string) ([]Job, error
 			}
 		}
 	}
+	// Gitea assigns queued jobs to matching runners oldest first. Keeping the
+	// same order makes a worker created for the oldest queued job line up with
+	// the job Gitea actually hands to it, which matters when the budget allows
+	// only one worker and several jobs are queued.
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 
 	return out, nil
+}
+
+// Runners returns the repository's registered runner names. Ephemeral workers
+// vanish from this list as soon as their single job ends, which lets the poller
+// release a lease whose annotated job is not the one the worker actually ran.
+func (c *GiteaClient) Runners(ctx context.Context, repo string) (map[string]struct{}, error) {
+	endpoint := fmt.Sprintf("%s/api/v1/repos/%s/actions/runners",
+		strings.TrimRight(c.BaseURL, "/"), escapeRepo(repo))
+	var payload struct {
+		Runners []struct {
+			Name string `json:"name"`
+		} `json:"runners"`
+	}
+	if err := c.getJSON(ctx, endpoint, &payload); err != nil {
+		return nil, err
+	}
+	names := make(map[string]struct{}, len(payload.Runners))
+	for _, runner := range payload.Runners {
+		if name := strings.TrimSpace(runner.Name); name != "" {
+			names[name] = struct{}{}
+		}
+	}
+
+	return names, nil
 }
 
 // JobStatus returns the current status of one job. A job that no longer
