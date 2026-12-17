@@ -372,7 +372,13 @@ func (s *SQLStore) applyMigration(ctx context.Context, migration schemaMigration
 		}
 	}
 
-	if _, err := s.db.ExecContext(ctx, s.rebind(`INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)`),
+	// SQLite and rqlite accept INSERT OR IGNORE; PostgreSQL spells the same
+	// idempotent insert as ON CONFLICT ... DO NOTHING.
+	sql := `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)`
+	if s.driver == "postgres" {
+		sql = `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?) ON CONFLICT (version) DO NOTHING`
+	}
+	if _, err := s.db.ExecContext(ctx, s.rebind(sql),
 		migration.version, time.Now().UTC().UnixNano()); err != nil {
 		return fmt.Errorf("store: record migration %d: %w", migration.version, err)
 	}

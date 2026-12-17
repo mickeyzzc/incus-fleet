@@ -17,6 +17,7 @@ type LeaseRequest struct {
 	Image          string            `json:"image"`
 	CPU            int               `json:"cpu,omitempty"`
 	MemoryMB       int               `json:"memory_mb,omitempty"`
+	RootDiskSize   string            `json:"root_disk_size,omitempty"`
 	TTLSeconds     int               `json:"ttl_seconds"`
 	Purpose        string            `json:"purpose,omitempty"`
 	IdempotencyKey string            `json:"idempotency_key,omitempty"`

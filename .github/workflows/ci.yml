@@ -104,6 +104,50 @@ jobs:
       - name: Test
         run: cargo test --manifest-path agent/Cargo.toml
 
+  race:
+    name: Go race detector
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test with race detector
+        run: go test -race ./cmd/... ./internal/... ./web
+
+  postgres:
+    name: Go PostgreSQL store lifecycle
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: fleet
+          POSTGRES_PASSWORD: fleet
+          POSTGRES_DB: fleet
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fleet -d fleet"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: PostgreSQL store lifecycle test
+        env:
+          INCUS_FLEET_TEST_POSTGRES_DSN: postgres://fleet:fleet@127.0.0.1:5432/fleet?sslmode=disable
+        run: go test -count=1 -v ./internal/store -run TestPostgresLifecycle
+
   lint:
     name: golangci-lint
     runs-on: ubuntu-latest

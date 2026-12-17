@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lxc/incus/v7/shared/units"
+
 	"github.com/mickeyzzc/incus-fleet/internal/instances"
 	"github.com/mickeyzzc/incus-fleet/internal/plugin"
 	"github.com/mickeyzzc/incus-fleet/internal/store"
@@ -91,6 +93,7 @@ type Request struct {
 	Image          string            `json:"image"`
 	CPU            int               `json:"cpu,omitempty"`
 	MemoryMB       int               `json:"memory_mb,omitempty"`
+	RootDiskSize   string            `json:"root_disk_size,omitempty"`
 	TTLSeconds     int               `json:"ttl_seconds,omitempty"`
 	Purpose        string            `json:"purpose,omitempty"`
 	IdempotencyKey string            `json:"idempotency_key,omitempty"`
@@ -464,16 +467,17 @@ func (s *Service) provision(ctx context.Context, lease *store.PluginLease, req R
 		return err
 	}
 	_, err = s.ops.Create(ctx, lease.Cluster, instances.CreateRequest{
-		Name:        lease.Instance,
-		Type:        "container",
-		Member:      member,
-		Image:       fingerprint,
-		Description: leaseDescription(lease),
-		CPU:         strconv.Itoa(lease.CPU),
-		Memory:      fmt.Sprintf("%dMiB", lease.MemoryMB),
-		StoragePool: s.cfg.StoragePool,
-		Network:     s.cfg.Network,
-		Ephemeral:   true,
+		Name:         lease.Instance,
+		Type:         "container",
+		Member:       member,
+		Image:        fingerprint,
+		Description:  leaseDescription(lease),
+		CPU:          strconv.Itoa(lease.CPU),
+		Memory:       fmt.Sprintf("%dMiB", lease.MemoryMB),
+		RootDiskSize: strings.TrimSpace(req.RootDiskSize),
+		StoragePool:  s.cfg.StoragePool,
+		Network:      s.cfg.Network,
+		Ephemeral:    true,
 		Config: map[string]string{
 			"user.fleet.lease":  lease.ID,
 			"user.fleet.plugin": lease.PluginID,
@@ -571,6 +575,11 @@ func (r Request) validate(capability plugin.LeasesCapability, maxTTL time.Durati
 	}
 	if capability.MaxMemoryMB > 0 && r.MemoryMB > capability.MaxMemoryMB {
 		return fmt.Errorf("%w: memory_mb must be between 1 and %d", ErrInvalidRequest, capability.MaxMemoryMB)
+	}
+	if disk := strings.TrimSpace(r.RootDiskSize); disk != "" {
+		if size, err := units.ParseByteSizeString(disk); err != nil || size <= 0 {
+			return fmt.Errorf("%w: root_disk_size must be a positive size such as 40GiB", ErrInvalidRequest)
+		}
 	}
 	if r.TTLSeconds <= 0 {
 		return fmt.Errorf("%w: ttl_seconds must be positive", ErrInvalidRequest)

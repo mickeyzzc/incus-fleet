@@ -77,6 +77,9 @@ Then install it from *Plugins → Catalog* and fill in the templates:
 | `gitea_repo` | `MiBeeStudio/mibeescout` |
 | `runner_labels` | `scout-android` |
 | `worker_image` | alias built above |
+| `worker_cpu` | worker vCPU count (default `6`) |
+| `worker_memory_mb` | worker memory in MiB (default `6144`) |
+| `worker_disk_gb` | worker root disk in GiB (default `40`) |
 | `claim_secret` | same value as the worker image |
 | `webhook_secret` | shared secret configured on the Gitea webhook |
 
@@ -84,6 +87,11 @@ Then install it from *Plugins → Catalog* and fill in the templates:
 > (`docs/plugins.md` §11), so create the `fleet_token` by hand in
 > *Users → API tokens*. Both `claim_secret` and `webhook_secret` must be
 > random values; the manager refuses unsigned webhooks.
+
+Each lease request carries the configured worker CPU, memory and root disk
+(`worker_cpu`, `worker_memory_mb`, `worker_disk_gb`). Keep those values inside
+the manifest's `capabilities.leases` budget; the shipped manifest permits one
+6 vCPU / 6 GiB worker at a time so a single node is not oversubscribed.
 
 ## Gitea webhook
 

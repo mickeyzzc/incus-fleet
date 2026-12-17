@@ -22,6 +22,7 @@ func testConfig() Config {
 		PluginID: "runner-manager", GiteaURL: "http://192.0.2.20:3000",
 		GiteaToken: "gitea-token", Repo: "MiBeeStudio/mibeescout",
 		Labels: []string{"scout-android"}, WorkerImage: "scout-runner-amd64",
+		WorkerCPU: 6, WorkerMemoryMB: 6144, WorkerDiskGB: 40,
 		LeaseTTL: 1800, ClaimSecret: "claim", WebhookSecret: "hook",
 	}
 }
@@ -217,6 +218,42 @@ func TestLoadConfigRequiresCredentials(t *testing.T) {
 	if cfg.PluginID != "runner-manager" || cfg.LeaseTTL != 1800 || cfg.Addr == "" {
 		t.Fatalf("cfg = %#v", cfg)
 	}
+	if cfg.WorkerCPU != 6 || cfg.WorkerMemoryMB != 6144 || cfg.WorkerDiskGB != 40 {
+		t.Fatalf("worker defaults = %d/%d/%d", cfg.WorkerCPU, cfg.WorkerMemoryMB, cfg.WorkerDiskGB)
+	}
+}
+
+func TestLoadConfigWorkerResources(t *testing.T) {
+	for _, key := range []string{
+		"FLEET_URL", "fleet_url", "FLEET_TOKEN", "fleet_token", "GITEA_URL", "gitea_url",
+		"GITEA_TOKEN", "gitea_token", "GITEA_REPO", "gitea_repo", "WORKER_IMAGE", "worker_image",
+		"WEBHOOK_SECRET", "webhook_secret", "WORKER_CPU", "worker_cpu", "WORKER_MEMORY_MB",
+		"worker_memory_mb", "WORKER_DISK_GB", "worker_disk_gb",
+	} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("fleet_url", "http://192.0.2.10:8080")
+	t.Setenv("fleet_token", "t")
+	t.Setenv("gitea_url", "http://192.0.2.20:3000")
+	t.Setenv("gitea_token", "g")
+	t.Setenv("gitea_repo", "MiBeeStudio/mibeescout")
+	t.Setenv("worker_image", "scout-runner-amd64")
+	t.Setenv("webhook_secret", "hook")
+	t.Setenv("worker_cpu", "4")
+	t.Setenv("worker_memory_mb", "8192")
+	t.Setenv("worker_disk_gb", "50")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if cfg.WorkerCPU != 4 || cfg.WorkerMemoryMB != 8192 || cfg.WorkerDiskGB != 50 {
+		t.Fatalf("worker resources = %d/%d/%d", cfg.WorkerCPU, cfg.WorkerMemoryMB, cfg.WorkerDiskGB)
+	}
+	t.Setenv("worker_cpu", "lots")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("expected invalid worker_cpu error")
+	}
 }
 
 func TestPollProvisionsQueuedJobAndReleasesCompleted(t *testing.T) {
@@ -269,6 +306,9 @@ func TestPollProvisionsQueuedJobAndReleasesCompleted(t *testing.T) {
 	m.pollOnce(ctx)
 	if posted.Image != "scout-runner-amd64" || posted.IdempotencyKey != "job:847" {
 		t.Fatalf("lease request = %#v", posted)
+	}
+	if posted.CPU != 6 || posted.MemoryMB != 6144 || posted.RootDiskSize != "40GiB" {
+		t.Fatalf("lease resources = %d cpu / %d MiB / %q", posted.CPU, posted.MemoryMB, posted.RootDiskSize)
 	}
 	if posted.Annotations["run"] != "305" || posted.Annotations["job"] != "847" {
 		t.Fatalf("annotations = %#v", posted.Annotations)

@@ -27,7 +27,8 @@
 | `viewer` | 是 | 否（403） | 否 |
 
 变更类端点在服务端校验角色；只读账号即使直接调用 API 也会收到
-`403 {"error":{"code":"forbidden"}}`。
+`403 {"error":{"code":"forbidden"}}`。交互式 `console` 与 `exec` WebSocket 会授予客户机内
+shell 权限，因此同样要求 operator 或 admin 角色。
 
 ### 用户管理
 
@@ -40,7 +41,7 @@
 | POST | `/auth/password` | 任意已登录账号 | 修改自己的密码 |
 | GET | `/auth/sessions` | 任意已登录账号 | 查看当前会话 |
 
-最后一个启用的管理员既不能被删除也不能被降级：两种操作都返回 `409 conflict`。
+最后一个启用的管理员既不能被删除也不能被降级：两种操作都返回 `409 conflict`。修改角色、禁用、删除账号与修改密码会立即撤销该账号的现有会话（用户修改自己的密码时仅保留当前会话）。
 
 `GET /api/v1/healthz`、`GET /api/v1/version`、`POST /auth/login` 和
 `POST /auth/logout` 是公开的。`/clusters`、`/instances`、`/migrations`、`/keys`、
@@ -693,7 +694,9 @@ POST /api/v1/tasks
 `virtual-machine`）、`image`（必填，本地镜像的指纹）、`description`、`profiles`、
 `cpu`（核数、范围或列表）、`memory`（例如 `512MiB`）、`root_disk_size`、
 `storage_pool`（默认 `default`）、`network`、`ipv4`、`ipv6`（静态地址需要
-`network`）、`start`（默认 `true`）以及可选的 `disks`——创建时额外挂载的空数据盘：
+`network`）、`start`（默认 `true`）以及可选的 `disks`——创建时额外挂载的空数据盘。
+可选的 `config` 映射仅允许 fleet 管理的键（`oci.entrypoint`、`user.fleet.lease`、
+`user.fleet.plugin`）；`raw.*`、`security.*` 等危险 Incus 键会返回 `400`：
 
 ```json
 {
@@ -746,7 +749,7 @@ POST /api/v1/tasks
 ### 终端会话
 
 `GET .../console` 和 `GET .../exec` 会升级为 WebSocket（使用会话 cookie 或
-bearer）。exec 的第一帧是 JSON：
+bearer，且需要 operator 或 admin 角色）。exec 的第一帧是 JSON：
 `{"command": ["bash"], "cwd": "/root", "width": 100, "height": 30}`。UI 会启动一个
 常驻的交互式 shell（`command: ["bash"]`），并把每一条提交的行转发到 stdin，因此
 环境变量和工作目录会在多次命令之间保留；会话结束时 UI 会重新打开会话，并重放
@@ -896,6 +899,7 @@ item 报告错误则为 `207 Multi-Status`。
   "image": "worker-amd64",
   "cpu": 2,
   "memory_mb": 2048,
+  "root_disk_size": "40GiB",
   "ttl_seconds": 1800,
   "purpose": "gitea-job",
   "idempotency_key": "job:42",
@@ -903,7 +907,7 @@ item 报告错误则为 `207 Multi-Status`。
 }
 ```
 
-`image` 必填，除非用 `clone_from` 指定白名单内的实例。`cpu` 与 `memory_mb` 默认 1 和 1024。`ttl_seconds` 必填，并被裁剪到清单上限与 `plugins.leases.max_ttl` 中较小者。重复的 `idempotency_key` 返回原租约，不会创建第二个 worker。`annotations` 最多 8 个短标签。
+`image` 必填，除非用 `clone_from` 指定白名单内的实例。`cpu` 与 `memory_mb` 默认 1 和 1024。`root_disk_size` 可选，在创建 worker 时设置根磁盘大小（语法同实例的 `root_disk_size`）；省略时沿用镜像/配置默认值。`ttl_seconds` 必填，并被裁剪到清单上限与 `plugins.leases.max_ttl` 中较小者。重复的 `idempotency_key` 返回原租约，不会创建第二个 worker。`annotations` 最多 8 个短标签。
 
 响应字段：`id`、`plugin_id`、`purpose`、`cluster`、`instance`、`image`、`cpu`、`memory_mb`、`ttl_seconds`、`state`、`detail`、`annotations`、`created_at`、`expires_at`、`released_at`。`state` 取值：`provisioning`、`running`、`released`、`expired`、`failed`。
 

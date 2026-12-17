@@ -559,7 +559,10 @@ The plugin token carries `read:leases` and `write:leases` — never
 
 The budget lives in the manifest (`capabilities.leases`) and is shown on the
 install screen: image allowlists, concurrency, total vCPU/memory, TTL ceiling
-and name prefix. The operator also sets `plugins.leases.enabled`,
+and name prefix. Each lease request may set `cpu`, `memory_mb` and
+`root_disk_size`; when omitted, CPU and memory default to 1 vCPU / 1024 MiB and
+the root disk follows the image/profile default. The budget is enforced on
+admission. The operator also sets `plugins.leases.enabled`,
 `plugins.leases.network` and the fleet-wide `max_ttl`; leases stay off by
 default.
 

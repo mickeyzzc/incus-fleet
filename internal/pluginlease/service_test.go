@@ -132,7 +132,7 @@ func TestCreateProvisionsEphemeralWorker(t *testing.T) {
 	})
 
 	lease, err := svc.Create(context.Background(), "runner", Request{
-		Image: "runner-amd64", CPU: 4, MemoryMB: 4096, TTLSeconds: 7200,
+		Image: "runner-amd64", CPU: 4, MemoryMB: 4096, RootDiskSize: "40GiB", TTLSeconds: 7200,
 		Purpose: "gitea-job", IdempotencyKey: "job:42",
 	})
 	if err != nil {
@@ -156,6 +156,9 @@ func TestCreateProvisionsEphemeralWorker(t *testing.T) {
 	}
 	if created.Network != "incusbr0" || created.StoragePool != "default" {
 		t.Fatalf("network/pool = %q/%q", created.Network, created.StoragePool)
+	}
+	if created.RootDiskSize != "40GiB" {
+		t.Fatalf("root disk = %q, want 40GiB", created.RootDiskSize)
 	}
 	if created.Member != "member-a" {
 		t.Fatalf("member = %q, want plugin member", created.Member)
@@ -461,6 +464,8 @@ func TestCreateRejectsInvalidRequest(t *testing.T) {
 	cases := []Request{
 		{TTLSeconds: 60},
 		{Image: "runner-amd64", CPU: 8, TTLSeconds: 60},
+		{Image: "runner-amd64", RootDiskSize: "huge", TTLSeconds: 60},
+		{Image: "runner-amd64", RootDiskSize: "0GiB", TTLSeconds: 60},
 		{Image: "runner-amd64", TTLSeconds: 0},
 		{Image: "runner-amd64", TTLSeconds: 60, Purpose: "bad purpose!"},
 		{Image: "runner-amd64", TTLSeconds: 60, Annotations: map[string]string{"UPPER": "x"}},

@@ -77,8 +77,9 @@ type CreateRequest struct {
 	// Plugin leases set this so a crashed worker cannot linger.
 	Ephemeral bool       `json:"ephemeral,omitempty"`
 	Disks     []DiskSpec `json:"disks,omitempty"`
-	// Config adds instance config keys at creation time (for example an OCI
-	// entrypoint with service auth flags).
+	// Config adds the small set of fleet-managed instance config keys at
+	// creation time (see allowedCreateConfigKeys): the OCI entrypoint with
+	// service auth flags and the fleet lease markers.
 	Config map[string]string `json:"config,omitempty"`
 }
 
@@ -1045,6 +1046,9 @@ func validateCreateRequest(req CreateRequest) error {
 	if err := validateUpdateFields(req.CPU, req.Memory, req.RootDiskSize); err != nil {
 		return err
 	}
+	if err := validateConfigKeys(req.Config); err != nil {
+		return err
+	}
 
 	if (req.IPv4 != "" || req.IPv6 != "") && strings.TrimSpace(req.Network) == "" {
 		return fmt.Errorf("%w: network is required for a static address", ErrInvalidRequest)
@@ -1077,6 +1081,30 @@ func validateCreateRequest(req CreateRequest) error {
 			if err := validateSize("disk size", disk.Size); err != nil {
 				return err
 			}
+		}
+	}
+
+	return nil
+}
+
+// allowedCreateConfigKeys is the allowlist of instance config keys the
+// create path and SetConfig may set. Dangerous Incus keys such as raw.lxc,
+// raw.apparmor, security.privileged and security.* must never be accepted from
+// a request: on a privileged container they turn an operator into host root.
+var allowedCreateConfigKeys = map[string]struct{}{
+	"oci.entrypoint":    {},
+	"user.fleet.lease":  {},
+	"user.fleet.plugin": {},
+}
+
+func validateConfigKeys(config map[string]string) error {
+	for key := range config {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		if _, ok := allowedCreateConfigKeys[key]; !ok {
+			return fmt.Errorf("%w: config key %q is not allowed", ErrInvalidRequest, key)
 		}
 	}
 

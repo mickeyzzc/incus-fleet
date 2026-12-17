@@ -414,7 +414,7 @@ func TestWatchUnattendedInstallDetachesMedia(t *testing.T) {
 	}
 
 	svc := newTestService(t, map[string]*incusfake.Server{"c1": source}, withUnattendedWorkDirForTest(t))
-	defer fastUnattendedWatch(t)()
+	fastUnattendedWatch(t)
 
 	media := []UnattendedMedia{{Device: "iso0", Volume: "derived-auto", Pool: "default"}}
 	svc.watchUnattendedInstall("c1", "vm-1", "default", media)
@@ -435,9 +435,7 @@ func TestWatchUnattendedInstallInstanceDeleted(t *testing.T) {
 		StateErr:  api.StatusErrorf(http.StatusNotFound, "missing"),
 	}
 	svc := newTestService(t, map[string]*incusfake.Server{"c1": source}, withUnattendedWorkDirForTest(t))
-	restore := fastUnattendedWatch(t)
-	t.Cleanup(restore)
-	unattendedWatchTimeout = 3 * unattendedPollInterval
+	fastUnattendedWatch(t)
 
 	media := []UnattendedMedia{{Device: "iso1", Volume: "cidata-vm", Pool: "default"}}
 	svc.watchUnattendedInstall("c1", "gone", "default", media)
@@ -456,9 +454,7 @@ func TestWatchUnattendedInstallNeverBooted(t *testing.T) {
 	}
 
 	svc := newTestService(t, map[string]*incusfake.Server{"c1": source}, withUnattendedWorkDirForTest(t))
-	restore := fastUnattendedWatch(t)
-	t.Cleanup(restore)
-	unattendedWatchTimeout = 3 * unattendedPollInterval
+	fastUnattendedWatch(t)
 
 	svc.watchUnattendedInstall("c1", "vm-x", "default", []UnattendedMedia{{Device: "iso0", Volume: "keep-auto", Pool: "default"}})
 
@@ -467,23 +463,26 @@ func TestWatchUnattendedInstallNeverBooted(t *testing.T) {
 	}
 }
 
-// fastUnattendedWatch shortens the watch cycle for tests and restores the
-// production values when the test finishes.
-func fastUnattendedWatch(t *testing.T) func() {
+// fastUnattendedWatch shortens the watch cycle for tests and registers its
+// own cleanup, so package-level timing state is always restored even when a
+// test fails early.
+func fastUnattendedWatch(t *testing.T) {
 	t.Helper()
 
 	originalTimeout := unattendedWatchTimeout
 	originalPoll := unattendedPollInterval
 	originalBoot := minBootAge
-
-	unattendedPollInterval = 5 * time.Millisecond
-	minBootAge = 0
-
-	return func() {
+	t.Cleanup(func() {
 		unattendedWatchTimeout = originalTimeout
 		unattendedPollInterval = originalPoll
 		minBootAge = originalBoot
-	}
+	})
+
+	unattendedPollInterval = 5 * time.Millisecond
+	// Leave enough room for the two- or three-poll scenarios under -race, but
+	// still time out quickly when a watcher is expected to give up.
+	unattendedWatchTimeout = 100 * time.Millisecond
+	minBootAge = 0
 }
 
 // withUnattendedWorkDirForTest points the service scratch dir at t.TempDir().

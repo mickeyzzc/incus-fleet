@@ -30,7 +30,9 @@ authenticate:
 | `viewer` | yes | no (403) | no |
 
 Mutating endpoints enforce the role server-side; a read-only account receives
-`403 {"error":{"code":"forbidden"}}` even if it calls the API directly.
+`403 {"error":{"code":"forbidden"}}` even if it calls the API directly. The interactive
+`console` and `exec` WebSockets also require the operator or admin role because they grant
+shell access inside the guest.
 
 ### User management
 
@@ -44,7 +46,8 @@ Mutating endpoints enforce the role server-side; a read-only account receives
 | GET | `/auth/sessions` | any signed-in account | Describe the current session |
 
 The last enabled administrator can neither be deleted nor demoted: both operations return
-`409 conflict`.
+`409 conflict`. Role changes, disabling, deletion and password changes revoke the account's
+existing sessions immediately (a user changing their own password keeps only the current session).
 
 `GET /api/v1/healthz`, `GET /api/v1/version`, `POST /auth/login`, and `POST /auth/logout` are
 public. Everything under `/clusters`, `/instances`, `/migrations`, `/keys`, `/scripts`, and
@@ -770,7 +773,9 @@ max 63 chars), `type` (`container` default, or `virtual-machine`), `image` (requ
 a local image), `description`, `profiles`, `cpu` (count, range, or list), `memory` (e.g. `512MiB`),
 `root_disk_size`, `storage_pool` (default `default`), `network`, `ipv4`, `ipv6` (static addresses
 require `network`), `start` (default `true`), and optional `disks` — extra empty data disks created
-with the instance:
+with the instance. The optional `config` map is restricted to fleet-managed keys
+(`oci.entrypoint`, `user.fleet.lease`, `user.fleet.plugin`): dangerous Incus keys such as
+`raw.*` and `security.*` are rejected with `400`.
 
 ```json
 {
@@ -822,7 +827,7 @@ existing devices. Both return the updated instance detail.
 
 ### Terminal sessions
 
-`GET .../console` and `GET .../exec` upgrade to WebSockets (session cookie or bearer). The exec
+`GET .../console` and `GET .../exec` upgrade to WebSockets (session cookie or bearer; operator or admin role required). The exec
 first frame is JSON: `{"command": ["bash"], "cwd": "/root", "width": 100, "height": 30}`. The UI
 starts a persistent interactive shell (`command: ["bash"]`) and forwards each submitted line on
 stdin, so environment and working directory survive across commands; when the session ends the UI
@@ -1134,6 +1139,7 @@ Request body:
   "image": "worker-amd64",
   "cpu": 2,
   "memory_mb": 2048,
+  "root_disk_size": "40GiB",
   "ttl_seconds": 1800,
   "purpose": "gitea-job",
   "idempotency_key": "job:42",
@@ -1142,7 +1148,9 @@ Request body:
 ```
 
 `image` is required unless `clone_from` names an allowlisted instance. `cpu`
-and `memory_mb` default to 1 and 1024. `ttl_seconds` is required and clamped to
+and `memory_mb` default to 1 and 1024. `root_disk_size` is optional and sets
+the worker root disk size at provisioning (same syntax as instance `root_disk_size`);
+when omitted the image/profile default applies. `ttl_seconds` is required and clamped to
 the lower of the manifest ceiling and `plugins.leases.max_ttl`. A repeated
 `idempotency_key` returns the original lease instead of creating a second
 worker. `annotations` accepts at most eight short labels.
