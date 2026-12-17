@@ -104,9 +104,12 @@ func TestWriterSendsSnappyProtobuf(t *testing.T) {
 }
 
 func TestSetTargetFromWiring(t *testing.T) {
-	var gotAuth string
+	authCh := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
+		select {
+		case authCh <- r.Header.Get("Authorization"):
+		default:
+		}
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -127,7 +130,12 @@ func TestSetTargetFromWiring(t *testing.T) {
 	writer.Enqueue([]telemetry.Series{{
 		Name: "fleet_host_load", Type: "gauge", Points: []telemetry.Sample{{At: time.Now().UTC(), Value: 1}},
 	}})
-	waitFor(t, func() bool { return gotAuth != "" })
+	var gotAuth string
+	select {
+	case gotAuth = <-authCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for remote-write request")
+	}
 	writer.Close()
 	if gotAuth != "Bearer example-token-test" {
 		t.Fatalf("authorization = %q", gotAuth)

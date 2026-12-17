@@ -196,7 +196,11 @@ func (s *Service) LaunchUnattended(ctx context.Context, clusterName, pool, isoNa
 		AnswerFileName: unattended.AnswerFileName(profile),
 	}
 
-	go s.watchUnattendedInstall(clusterName, req.Name, pool, media)
+	// Snapshot the timing configuration before spawning the watcher. The
+	// goroutine may outlive the request (and, in tests, the test that launched
+	// it), so it must not race later mutations of the package-level defaults.
+	settings := currentUnattendedWatchSettings()
+	go s.watchUnattendedInstallWith(clusterName, req.Name, pool, media, settings)
 
 	return detail, launch, nil
 }
@@ -611,6 +615,22 @@ func (s *Service) launchUnattendedVM(ctx context.Context, clusterName, member, p
 	return s.Get(clusterName, req.Name)
 }
 
+// unattendedWatchSettings is a consistent snapshot of the timing knobs in
+// effect when a watcher starts.
+type unattendedWatchSettings struct {
+	timeout      time.Duration
+	pollInterval time.Duration
+	minBootAge   time.Duration
+}
+
+func currentUnattendedWatchSettings() unattendedWatchSettings {
+	return unattendedWatchSettings{
+		timeout:      unattendedWatchTimeout,
+		pollInterval: unattendedPollInterval,
+		minBootAge:   minBootAge,
+	}
+}
+
 // watchUnattendedInstall polls the instance until the installer finishes
 // (the VM powers off; the installer profiles configure poweroff instead of
 // reboot) and then detaches the installation media and deletes the created
@@ -618,6 +638,10 @@ func (s *Service) launchUnattendedVM(ctx context.Context, clusterName, member, p
 // up. The watch gives up after 6 hours and leaves the media for manual
 // removal.
 func (s *Service) watchUnattendedInstall(clusterName, instance, pool string, media []UnattendedMedia) {
+	s.watchUnattendedInstallWith(clusterName, instance, pool, media, currentUnattendedWatchSettings())
+}
+
+func (s *Service) watchUnattendedInstallWith(clusterName, instance, pool string, media []UnattendedMedia, settings unattendedWatchSettings) {
 	if len(media) == 0 {
 		return
 	}
@@ -627,12 +651,12 @@ func (s *Service) watchUnattendedInstall(clusterName, instance, pool string, med
 		logger = slog.Default()
 	}
 
-	deadline := time.Now().Add(unattendedWatchTimeout)
+	deadline := time.Now().Add(settings.timeout)
 	bootedAt := time.Time{}
 	wasRunning := false
 
 	for time.Now().Before(deadline) {
-		time.Sleep(unattendedPollInterval)
+		time.Sleep(settings.pollInterval)
 
 		client, err := s.client(clusterName)
 		if err != nil {
@@ -660,7 +684,7 @@ func (s *Service) watchUnattendedInstall(clusterName, instance, pool string, med
 			}
 			wasRunning = true
 		case api.Stopped:
-			if !wasRunning || time.Since(bootedAt) < minBootAge {
+			if !wasRunning || time.Since(bootedAt) < settings.minBootAge {
 				// Never really ran (or stopped immediately): leave the
 				// media so the launch can simply be started again.
 				continue

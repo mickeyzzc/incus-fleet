@@ -436,7 +436,7 @@ Worker 以 `ephemeral: true` 创建，停机即由 Incus 删除，并且**与插
 
 ### 预算与审批
 
-预算写在清单的 `capabilities.leases` 里，并在安装页原样展示：镜像白名单、并发数、总 vCPU/内存、TTL 上限与命名前缀。运维方另行设置 `plugins.leases.enabled`、`plugins.leases.network` 和全局 `max_ttl`；默认关闭。
+预算写在清单的 `capabilities.leases` 里，并在安装页原样展示：镜像白名单、并发数、总 vCPU/内存、TTL 上限与命名前缀。每次租约请求可以指定 `cpu`、`memory_mb` 与 `root_disk_size`；省略时 CPU 与内存默认 1 vCPU / 1024 MiB，根磁盘沿用镜像/配置默认值。准入时按预算强制校验。运维方另行设置 `plugins.leases.enabled`、`plugins.leases.network` 和全局 `max_ttl`；默认关闭。
 
 ### 可见性
 

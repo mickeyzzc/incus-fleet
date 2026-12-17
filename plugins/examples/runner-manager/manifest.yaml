@@ -63,6 +63,18 @@ install:
       label: Worker image alias (must be in capabilities.leases.images)
       type: text
       default: "scout-runner-amd64"
+    - name: worker_cpu
+      label: Worker vCPU count
+      type: text
+      default: "6"
+    - name: worker_memory_mb
+      label: Worker memory in MiB
+      type: text
+      default: "6144"
+    - name: worker_disk_gb
+      label: Worker root disk in GiB
+      type: text
+      default: "40"
     - name: lease_ttl_seconds
       label: Worker TTL in seconds
       type: text
@@ -87,9 +99,9 @@ capabilities:
     upstream_port: 8090
   leases:
     images: [scout-runner-amd64]
-    max_concurrent: 4
-    max_cpu: 16
-    max_memory_mb: 32768
+    max_concurrent: 1
+    max_cpu: 8
+    max_memory_mb: 8192
     max_ttl_seconds: 3600
     name_prefix: job
 
@@ -104,5 +116,5 @@ permissions:
     - listen on the plugin's managed network (8090)
     - no host devices, no privileged container
   fleet:
-    - create and release disposable instances within 4 workers / 16 vCPU / 32 GiB
+    - create and release disposable instances within 1 worker / 8 vCPU / 8 GiB
     - read its own lease records

@@ -27,19 +27,22 @@ import (
 // Config is the manager's runtime configuration. Values come from the
 // environment, which systemd exports from /etc/fleet-plugin/config.env.
 type Config struct {
-	Addr          string
-	FleetURL      string
-	FleetToken    string
-	PluginID      string
-	GiteaURL      string
-	GiteaToken    string
-	Repo          string
-	Labels        []string
-	WorkerImage   string
-	LeaseTTL      int
-	ClaimSecret   string
-	WebhookSecret string
-	ClaimTTL      time.Duration
+	Addr           string
+	FleetURL       string
+	FleetToken     string
+	PluginID       string
+	GiteaURL       string
+	GiteaToken     string
+	Repo           string
+	Labels         []string
+	WorkerImage    string
+	WorkerCPU      int
+	WorkerMemoryMB int
+	WorkerDiskGB   int
+	LeaseTTL       int
+	ClaimSecret    string
+	WebhookSecret  string
+	ClaimTTL       time.Duration
 	// PollInterval enables the Gitea polling fallback (0 disables it). The
 	// webhook stays the fast path; polling works where Gitea refuses private
 	// webhook targets.
@@ -219,6 +222,9 @@ func (m *Manager) provisionJob(ctx context.Context, jobID, runID int64, labels [
 	}
 	lease, err := m.fleet.CreateLease(ctx, LeaseRequest{
 		Image:          m.cfg.WorkerImage,
+		CPU:            m.cfg.WorkerCPU,
+		MemoryMB:       m.cfg.WorkerMemoryMB,
+		RootDiskSize:   strconv.Itoa(m.cfg.WorkerDiskGB) + "GiB",
 		TTLSeconds:     m.cfg.LeaseTTL,
 		Purpose:        "gitea-job",
 		IdempotencyKey: "job:" + strconv.FormatInt(jobID, 10),
@@ -492,6 +498,19 @@ func LoadConfig() (Config, error) {
 	if claim, err := time.ParseDuration(lookupEnv("CLAIM_TTL", "claim_ttl")); err == nil {
 		cfg.ClaimTTL = claim
 	}
+	workerCPU, err := positiveIntEnv("worker_cpu", 6, "WORKER_CPU", "worker_cpu")
+	if err != nil {
+		return Config{}, err
+	}
+	workerMemory, err := positiveIntEnv("worker_memory_mb", 6144, "WORKER_MEMORY_MB", "worker_memory_mb")
+	if err != nil {
+		return Config{}, err
+	}
+	workerDisk, err := positiveIntEnv("worker_disk_gb", 40, "WORKER_DISK_GB", "worker_disk_gb")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.WorkerCPU, cfg.WorkerMemoryMB, cfg.WorkerDiskGB = workerCPU, workerMemory, workerDisk
 	cfg.PollInterval = 15 * time.Second
 	if raw := lookupEnv("POLL_INTERVAL", "poll_interval"); raw != "" {
 		if interval, err := time.ParseDuration(raw); err == nil {
@@ -515,6 +534,22 @@ func LoadConfig() (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// positiveIntEnv parses a positive integer setting, falling back to def when
+// the variable is absent. An explicitly invalid value is a startup error so a
+// typo cannot silently create undersized workers.
+func positiveIntEnv(label string, def int, keys ...string) (int, error) {
+	raw := strings.TrimSpace(lookupEnv(keys...))
+	if raw == "" {
+		return def, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer, got %q", label, raw)
+	}
+
+	return value, nil
 }
 
 func splitList(value string) []string {

@@ -210,6 +210,15 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A changed role, a disable, or a password reset must not leave old
+	// sessions alive with cached identity/privileges.
+	if req.Role != "" || (req.Disabled != nil && *req.Disabled) || req.Password != "" {
+		if _, err := a.auth.RevokeUserSessions(r.Context(), user.ID, ""); err != nil {
+			a.serviceError(w, r, err)
+			return
+		}
+	}
+
 	writeJSON(w, http.StatusOK, toUserResponse(user))
 }
 
@@ -232,6 +241,10 @@ func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if _, err := a.auth.RevokeUserSessions(r.Context(), id, ""); err != nil {
+		a.serviceError(w, r, err)
+		return
+	}
 	if err := a.store.DeleteUser(r.Context(), id); err != nil {
 		a.serviceError(w, r, err)
 		return
@@ -293,6 +306,14 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request) {
 	user.PasswordHash = hash
 	user.MustChangePassword = false
 	if err := a.store.UpdateUser(r.Context(), user); err != nil {
+		a.serviceError(w, r, err)
+		return
+	}
+
+	// Keep the caller's current browser session, but evict every other session
+	// (and the verification login above) so a stolen session cannot survive a
+	// password change.
+	if _, err := a.auth.RevokeUserSessions(r.Context(), user.ID, session.ID); err != nil {
 		a.serviceError(w, r, err)
 		return
 	}

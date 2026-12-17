@@ -298,6 +298,19 @@ func TestCreateAppliesExtraConfig(t *testing.T) {
 	}
 }
 
+func TestCreateRejectsDisallowedConfig(t *testing.T) {
+	for _, key := range []string{"security.privileged", "security.nesting", "raw.lxc", "raw.apparmor", "limits.cpu"} {
+		srv := &incusfake.Server{Instance: &api.Instance{Name: "ct1"}}
+		svc := newTestService(t, map[string]*incusfake.Server{"c1": srv})
+		_, err := svc.Create(context.Background(), "c1", CreateRequest{
+			Name: "ct1", Image: "debian", Config: map[string]string{key: "x"},
+		})
+		if !errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("config key %q: error = %v, want ErrInvalidRequest", key, err)
+		}
+	}
+}
+
 func TestCreateNoStart(t *testing.T) {
 	srv := &incusfake.Server{Instance: &api.Instance{Name: "ct1"}}
 	svc := newTestService(t, map[string]*incusfake.Server{"c1": srv})

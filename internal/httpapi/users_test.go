@@ -678,6 +678,109 @@ func TestDeleteAdminWithAnotherAdminPresent(t *testing.T) {
 	}
 }
 
+func TestViewerCannotOpenConsoleOrExec(t *testing.T) {
+	f := userFixture(t)
+	viewer := loginAs(t, f, "viewer-console", auth.RoleViewer, "correct-horse-9")
+	for _, path := range []string{
+		"/api/v1/clusters/c1/instances/web/console",
+		"/api/v1/clusters/c1/instances/web/exec",
+	} {
+		rec := f.request(t, http.MethodGet, path, nil, viewer, "")
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s with viewer = %d body = %s, want 403", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestRoleChangeRevokesExistingSessions(t *testing.T) {
+	f := userFixture(t)
+	admin := loginAs(t, f, "root", auth.RoleAdmin, "correct-horse-9")
+	alice := loginAs(t, f, "alice", auth.RoleOperator, "correct-horse-9")
+
+	rec := f.request(t, http.MethodPatch, "/api/v1/users/user-alice", map[string]any{"role": "viewer"}, admin, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("role change status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.request(t, http.MethodGet, "/api/v1/auth/session", nil, alice, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("old session after role change = %d, want 401", rec.Code)
+	}
+}
+
+func TestDisableRevokesExistingSessions(t *testing.T) {
+	f := userFixture(t)
+	admin := loginAs(t, f, "root", auth.RoleAdmin, "correct-horse-9")
+	alice := loginAs(t, f, "alice", auth.RoleOperator, "correct-horse-9")
+
+	disabled := true
+	rec := f.request(t, http.MethodPatch, "/api/v1/users/user-alice", map[string]any{"disabled": disabled}, admin, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disable status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.request(t, http.MethodGet, "/api/v1/auth/session", nil, alice, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("old session after disable = %d, want 401", rec.Code)
+	}
+}
+
+func TestDeleteRevokesExistingSessions(t *testing.T) {
+	f := userFixture(t)
+	admin := loginAs(t, f, "root", auth.RoleAdmin, "correct-horse-9")
+	alice := loginAs(t, f, "alice", auth.RoleOperator, "correct-horse-9")
+
+	rec := f.request(t, http.MethodDelete, "/api/v1/users/user-alice", nil, admin, "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.request(t, http.MethodGet, "/api/v1/auth/session", nil, alice, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("old session after delete = %d, want 401", rec.Code)
+	}
+}
+
+func TestAdminPasswordResetRevokesSessions(t *testing.T) {
+	f := userFixture(t)
+	admin := loginAs(t, f, "root", auth.RoleAdmin, "correct-horse-9")
+	alice := loginAs(t, f, "alice", auth.RoleOperator, "correct-horse-9")
+
+	rec := f.request(t, http.MethodPatch, "/api/v1/users/user-alice", map[string]any{"password": "brand-new-pass-1"}, admin, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("password reset status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.request(t, http.MethodGet, "/api/v1/auth/session", nil, alice, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("old session after password reset = %d, want 401", rec.Code)
+	}
+}
+
+func TestChangePasswordRevokesOtherSessions(t *testing.T) {
+	f := userFixture(t)
+	first := loginAs(t, f, "alice", auth.RoleOperator, "correct-horse-9")
+
+	rec := f.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"username": "alice",
+		"password": "correct-horse-9",
+	}, nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second login status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	secondCookies := rec.Result().Cookies()
+	if len(secondCookies) == 0 {
+		t.Fatal("second login returned no cookie")
+	}
+	second := secondCookies[0]
+
+	rec = f.request(t, http.MethodPost, "/api/v1/auth/password", map[string]string{
+		"current_password": "correct-horse-9",
+		"new_password":     "brand-new-pass-1",
+	}, first, "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("change password status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.request(t, http.MethodGet, "/api/v1/auth/session", nil, first, ""); rec.Code != http.StatusOK {
+		t.Fatalf("current session after password change = %d, want 200", rec.Code)
+	}
+	if rec := f.request(t, http.MethodGet, "/api/v1/auth/session", nil, second, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("other session after password change = %d, want 401", rec.Code)
+	}
+}
+
 // TestDeleteUserBranches covers the not-found path and the
 // last-administrator guard, which protects against locking everyone out.
 func TestDeleteUserBranches(t *testing.T) {
