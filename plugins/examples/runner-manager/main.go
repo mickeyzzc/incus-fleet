@@ -67,6 +67,10 @@ type Manager struct {
 
 	mu     sync.Mutex
 	claims map[string]PendingClaim
+	// absent counts consecutive polls where a lease's worker was neither
+	// pending claim nor registered as a Gitea runner. Two consecutive misses
+	// mean the ephemeral worker exited (possibly after running another job).
+	absent map[string]int
 }
 
 // NewManager builds a manager with the production HTTP clients.
@@ -93,6 +97,7 @@ func NewManager(cfg Config, log *slog.Logger) *Manager {
 		log:    log,
 		now:    time.Now,
 		claims: map[string]PendingClaim{},
+		absent: map[string]int{},
 	}
 }
 
@@ -310,27 +315,61 @@ func (m *Manager) pollOnce(ctx context.Context) {
 			continue
 		}
 		if _, err := m.provisionJob(ctx, job.ID, job.RunID, job.Labels); err != nil {
+			if isQuotaExceeded(err) {
+				m.log.Debug("worker quota full; deferring queued jobs", "job", job.ID)
+				break
+			}
 			m.log.Warn("poll provision", "job", job.ID, "error", err)
 		}
 	}
 
+	candidates := make([]Lease, 0, len(leases))
 	for _, lease := range leases {
 		jobID, err := strconv.ParseInt(lease.Annotations["job"], 10, 64)
 		if err != nil || jobID <= 0 {
 			continue
 		}
 		runID, err := strconv.ParseInt(lease.Annotations["run"], 10, 64)
-		if err != nil || runID <= 0 {
-			// Webhook-provisioned leases carry no run id; the completed
-			// webhook or the lease TTL closes them.
+		if err == nil && runID > 0 {
+			status, statusErr := m.gitea.JobStatus(ctx, m.cfg.Repo, runID, jobID)
+			if statusErr != nil {
+				m.log.Warn("poll job status", "job", jobID, "run", runID, "error", statusErr)
+				continue
+			}
+			if terminalJobStatus(status) {
+				if err := m.fleet.ReleaseLease(ctx, lease.ID); err != nil {
+					m.log.Warn("poll release", "lease", lease.ID, "error", err)
+					continue
+				}
+				m.forgetClaims(lease.Instance)
+				m.log.Info("lease released after job finished", "job", jobID, "lease", lease.ID, "status", status)
+				continue
+			}
+		}
+		// The annotated job is not terminal yet. It may still be waiting for a
+		// worker, or the worker may have been handed a different queued job
+		// (Gitea assigns repo-scoped runners to any matching job) and exited.
+		if m.hasPendingClaim(lease.Instance) {
+			m.resetAbsent(lease.Instance)
 			continue
 		}
-		status, err := m.gitea.JobStatus(ctx, m.cfg.Repo, runID, jobID)
-		if err != nil {
-			m.log.Warn("poll job status", "job", jobID, "run", runID, "error", err)
+		candidates = append(candidates, lease)
+	}
+
+	if len(candidates) == 0 {
+		return
+	}
+	runners, err := m.gitea.Runners(ctx, m.cfg.Repo)
+	if err != nil {
+		m.log.Warn("poll runners", "error", err)
+		return
+	}
+	for _, lease := range candidates {
+		if _, present := runners[lease.Instance]; present {
+			m.resetAbsent(lease.Instance)
 			continue
 		}
-		if !terminalJobStatus(status) {
+		if m.noteAbsent(lease.Instance) < 2 {
 			continue
 		}
 		if err := m.fleet.ReleaseLease(ctx, lease.ID); err != nil {
@@ -338,8 +377,17 @@ func (m *Manager) pollOnce(ctx context.Context) {
 			continue
 		}
 		m.forgetClaims(lease.Instance)
-		m.log.Info("lease released after job finished", "job", jobID, "lease", lease.ID, "status", status)
+		m.log.Info("lease released after worker exited", "lease", lease.ID, "instance", lease.Instance, "job", lease.Annotations["job"])
 	}
+}
+
+func isQuotaExceeded(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+
+	return strings.Contains(message, "lease_quota_exceeded") || strings.Contains(message, "429 Too Many Requests")
 }
 
 // RunPoller drives pollOnce until the context is cancelled.
@@ -377,6 +425,7 @@ func (m *Manager) handleClaim(w http.ResponseWriter, r *http.Request) {
 	claim, ok := m.claims[instance]
 	if ok {
 		delete(m.claims, instance)
+		delete(m.absent, instance)
 	}
 	m.mu.Unlock()
 
@@ -393,7 +442,30 @@ func (m *Manager) handleClaim(w http.ResponseWriter, r *http.Request) {
 func (m *Manager) forgetClaims(instance string) {
 	m.mu.Lock()
 	delete(m.claims, instance)
+	delete(m.absent, instance)
 	m.mu.Unlock()
+}
+
+func (m *Manager) hasPendingClaim(instance string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.claims[instance]
+
+	return ok
+}
+
+func (m *Manager) resetAbsent(instance string) {
+	m.mu.Lock()
+	delete(m.absent, instance)
+	m.mu.Unlock()
+}
+
+func (m *Manager) noteAbsent(instance string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.absent[instance]++
+
+	return m.absent[instance]
 }
 
 func (m *Manager) claimTTL() time.Duration {
